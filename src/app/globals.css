@@ -127,6 +127,21 @@
     outline: 2px solid var(--ring);
     outline-offset: 2px;
   }
+
+  /*
+    Tailwind v4 resets buttons to `cursor: default`. Restore the pointer for
+    controls that can actually be activated, and nothing else:
+    - native <button> and custom role="button" elements,
+    - but not when disabled or aria-disabled="true", so unavailable controls
+      never look clickable.
+    Links already get a pointer from the browser, so they need no rule.
+    This sits in the base layer, so utilities such as `cursor-default` or
+    `cursor-not-allowed` still override it.
+  */
+  button:not(:disabled, [aria-disabled="true"]),
+  [role="button"]:not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }
 
 /*
