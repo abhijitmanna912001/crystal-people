@@ -1,0 +1,17 @@
+# Supabase
+.branches
+.temp
+
+# dotenvx
+.env.keys
+.env.local
+.env.*.local
+
+# Crystal People additions
+# Private JWT signing keys for the local stack (config.toml: auth.signing_keys_path).
+# The generated config says never to commit this file, but the CLI's own rules
+# above do not ignore it.
+signing_keys*.json
+# Any secrets file for Edge Functions. The root .gitignore already ignores .env*,
+# and this keeps the rule next to the files it protects.
+functions/.env*

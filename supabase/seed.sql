@@ -1,0 +1,6 @@
+-- Local seed data. Runs after all migrations on `supabase start` (first run)
+-- and on every `supabase db reset`. Only used for LOCAL development.
+--
+-- Intentionally empty in Phase 0: no tables exist yet. The synthetic manager,
+-- employees and reviews are created in Phase 1. Insert data only here; put
+-- schema changes in supabase/migrations/.

@@ -9,7 +9,8 @@ manager-approved AI insights.
 ## Stack
 
 Next.js (App Router, Cache Components) · React · TypeScript · Tailwind CSS v4 ·
-ESLint. Supabase and OpenAI arrive in later phases.
+ESLint. Supabase tooling is set up (no schema or auth yet). OpenAI arrives in
+a later phase.
 
 ## Run locally
 
@@ -76,12 +77,31 @@ E2E_USE_EXISTING_BUILD=1 npm run test:e2e   # reuse the build above, as CI does
 fails with a clear message if there is none. Install the browser once with
 `npx playwright install chromium`.
 
+## Supabase (local)
+
+The Supabase CLI is a pinned dev dependency. Run it with `npx supabase`.
+Starting the local stack needs a container runtime (Docker Desktop, OrbStack
+and similar). Checking the config does not.
+
+```bash
+npx supabase config validate   # offline, no Docker needed
+npx supabase start             # local stack in Docker
+npx supabase status            # local URL and keys
+npx supabase stop
+```
+
+`supabase/migrations/` and `supabase/seed.sql` are empty until Phase 1. Nothing
+is linked to a hosted Supabase project, and Phase 0 never pushes or deploys to
+one. Details, conventions and the JWT findings: [docs/supabase.md](docs/supabase.md).
+
 ## Environment
 
 Copy `.env.example` to `.env.local` once Supabase is configured. Never commit
-real values. The OpenAI key is never stored in this app. It will live only in
-Supabase function secrets.
+real values. Only the two `NEXT_PUBLIC_` Supabase values reach the browser. The
+service-role (secret) key never enters this app, and the OpenAI key lives only
+in Supabase Edge Function secrets.
 
 ## Docs
 
 - [Folder and rendering conventions](docs/folder-conventions.md)
+- [Supabase setup, conventions and environment variables](docs/supabase.md)
