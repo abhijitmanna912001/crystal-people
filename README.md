@@ -13,7 +13,8 @@ ESLint. Supabase and OpenAI arrive in later phases.
 
 ## Run locally
 
-Requires Node.js 20.9 or later.
+Requires Node.js 24.15.0 or later (Node.js 26 also works). Next.js itself
+runs on older versions, but the test tooling (Vitest 5, jsdom 31) does not.
 
 ```bash
 npm install
