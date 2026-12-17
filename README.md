@@ -29,10 +29,52 @@ npm run dev        # http://localhost:3000
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generate route types, then `tsc --noEmit` |
 | `npm run check` | Lint and typecheck |
+| `npm test` | Unit and component tests (Vitest) |
+| `npm run test:e2e` | End-to-end tests (Playwright) against a production build |
 | `npm run check:cache-boundaries` | Fail on caching the architecture does not approve |
 | `npm run test:scripts` | Tests for the cache-boundary check |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
+
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push to `main` and
+on every pull request that targets `main`. A new push to a pull request
+cancels that pull request's older run. The workflow reads the repository only,
+uses no secrets, and runs on Ubuntu 24.04 with the latest Node.js 24.
+
+It runs these steps in order, and stops at the first failure:
+
+1. `npm ci`
+2. `npm run lint`
+3. `npm run typecheck`
+4. `npm test`
+5. `npm run test:scripts`
+6. `npm run check:cache-boundaries`
+7. `npm run build` (the only production build in the workflow)
+8. Install Playwright Chromium, then `npm run test:e2e` against that build
+
+**Inspecting a failed run:** open the repository's **Actions** tab, choose the
+run, and open the failing step to read its log. If the end-to-end step failed,
+download the `playwright-report` artifact from the bottom of the run page
+(kept for 7 days). Unzip it, then run `npx playwright show-report <folder>` or
+open `index.html`. Traces for retried tests are in `test-results/`, and
+`npx playwright show-trace <trace.zip>` opens them.
+
+**Running the same checks locally:**
+
+```bash
+npm ci
+npm run lint && npm run typecheck && npm test
+npm run test:scripts && npm run check:cache-boundaries
+npm run build
+E2E_USE_EXISTING_BUILD=1 npm run test:e2e   # reuse the build above, as CI does
+```
+
+`npm run test:e2e` on its own also works locally: it builds the app first.
+`E2E_USE_EXISTING_BUILD=1` is only for reusing a build you already made, and
+fails with a clear message if there is none. Install the browser once with
+`npx playwright install chromium`.
 
 ## Environment
 

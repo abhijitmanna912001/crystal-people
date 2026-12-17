@@ -1,0 +1,110 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Least privilege: the workflow only needs to read the repository.
+# It uses no secrets, and nothing here writes to GitHub.
+permissions:
+  contents: read
+
+# A new push to a pull request cancels that PR's older, now-pointless run.
+# Pushes to main are never cancelled, so every commit on main gets a full run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Lint, test and build
+    # Pinned instead of ubuntu-latest, which moves to a new Ubuntu release on
+    # GitHub's schedule. Playwright's dependency installer is verified for 24.04.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          # The workflow never pushes, so it does not need to keep the token.
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          # Without this, a cached older 24.x could be chosen, and the project
+          # requires 24.15.0 or later (see "engines" in package.json).
+          check-latest: true
+          # Caches npm's download cache, keyed on package-lock.json.
+          # Explicit, because setup-node only enables it automatically when
+          # package.json declares a "packageManager" field.
+          cache: npm
+
+      - name: Verify the Node.js version meets package.json "engines"
+        run: |
+          node -e '
+            const minimum = require("./package.json").engines.node.replace(/^>=/, "");
+            if (!/^\d+\.\d+\.\d+$/.test(minimum)) {
+              console.error(`Cannot read a minimum version from engines.node: ${minimum}`);
+              process.exit(1);
+            }
+            const parts = (version) => version.split(".").map(Number);
+            const [current, required] = [parts(process.versions.node), parts(minimum)];
+            const index = current.findIndex((part, i) => part !== required[i]);
+            if (index !== -1 && current[index] < required[index]) {
+              console.error(`Node ${process.versions.node} is older than the required ${minimum}`);
+              process.exit(1);
+            }
+            console.log(`Node ${process.versions.node} satisfies >=${minimum}`);
+          '
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Unit and component tests (Vitest)
+        run: npm test
+
+      - name: Cache-boundary checker tests
+        run: npm run test:scripts
+
+      - name: Cache-boundary check
+        run: npm run check:cache-boundaries
+
+      # The one production build in this workflow. The end-to-end step below
+      # reuses it instead of building again.
+      - name: Build
+        run: npm run build
+
+      - name: Install Playwright Chromium and its system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: End-to-end tests (Playwright, production build)
+        id: e2e
+        env:
+          # Tells playwright.config.ts to start the build from the step above
+          # instead of running `npm run build` again.
+          E2E_USE_EXISTING_BUILD: "1"
+        run: npm run test:e2e
+
+      # Only when the end-to-end step itself failed (not when an earlier step
+      # failed, and not when the run was cancelled).
+      - name: Upload Playwright report and traces
+        if: ${{ !cancelled() && steps.e2e.outcome == 'failure' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          if-no-files-found: warn
+          retention-days: 7

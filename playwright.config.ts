@@ -1,3 +1,6 @@
+import { existsSync } from "node:fs";
+import path from "node:path";
+
 import { defineConfig, devices } from "@playwright/test";
 
 // End-to-end tests run against the PRODUCTION build (`next build` then
@@ -9,6 +12,20 @@ import { defineConfig, devices } from "@playwright/test";
 // port is already taken, instead of silently testing whatever is running.
 const PORT = 3100;
 const baseURL = `http://localhost:${PORT}`;
+
+// Locally, Playwright builds the app itself, so `npm run test:e2e` just works.
+// CI builds once in its own step (so build failures show up on their own) and
+// sets E2E_USE_EXISTING_BUILD=1, so the app is not built a second time.
+// This is an explicit opt-in on purpose: it is NOT inferred from `CI`, so a
+// local run can never silently skip the build.
+const useExistingBuild = process.env.E2E_USE_EXISTING_BUILD === "1";
+if (useExistingBuild && !existsSync(path.join(process.cwd(), ".next", "BUILD_ID"))) {
+  throw new Error(
+    "E2E_USE_EXISTING_BUILD=1 is set, but no production build was found in .next/. " +
+      "Run `npm run build` first, or unset the variable to let Playwright build the app.",
+  );
+}
+const startServer = `npx next start --port ${PORT}`;
 
 export default defineConfig({
   testDir: "./e2e",
@@ -31,10 +48,10 @@ export default defineConfig({
   projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
 
   webServer: {
-    command: `npm run build && npx next start --port ${PORT}`,
+    command: useExistingBuild ? startServer : `npm run build && ${startServer}`,
     url: baseURL,
     reuseExistingServer: false,
-    // Covers the build step, not just server start-up.
+    // Covers the build step when Playwright runs it, not just server start-up.
     timeout: 180_000,
   },
 });
