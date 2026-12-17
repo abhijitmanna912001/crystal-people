@@ -16,6 +16,12 @@ import type {
 export type ReviewStatus = "completed" | "pending";
 
 /**
+ * The employee fields the dashboard uses. Callers pass this instead of a full
+ * `Employee`, so a Client Component can receive it without email or start month.
+ */
+export type TeamMember = Pick<Employee, "id" | "name" | "jobTitle" | "department">;
+
+/**
  * One dashboard table row. Plain serializable data, safe to pass to a Client
  * Component. It deliberately has no email and no feedback text.
  *
@@ -66,7 +72,7 @@ function groupByEmployee(reviews: readonly Review[]): Map<string, Review[]> {
 }
 
 export function buildTeamRows(
-  employees: readonly Employee[],
+  employees: readonly TeamMember[],
   reviews: readonly Review[],
   period: MonthKey,
 ): TeamRow[] {
@@ -98,7 +104,7 @@ export function buildTeamRows(
 }
 
 export function computeTeamMetrics(
-  employees: readonly Employee[],
+  employees: readonly TeamMember[],
   reviews: readonly Review[],
   period: MonthKey,
 ): TeamMetrics {

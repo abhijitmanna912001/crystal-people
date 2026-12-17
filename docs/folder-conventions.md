@@ -145,6 +145,90 @@ means "none of the patterns above were found", not "nothing is cached
 unsafely". Postgres RLS and server-side authorization remain the real
 protection.
 
+## Demo review session (Checkpoint 5)
+
+Until Supabase is connected, reviews a manager creates or edits exist only in
+the browser tab's memory. Nothing is written to a database, cookies,
+`localStorage` or `sessionStorage`, and every screen that shows or saves a
+review says so (`features/reviews/demo-messages.ts`).
+
+### How it works
+
+- `ReviewSessionProvider` (`features/reviews/review-session.tsx`) wraps only
+  `children` inside the synchronous manager layout. It starts empty on the
+  server and in the browser, so the first client render matches the server HTML.
+- It stores an overlay: the reviews created or edited in this session, keyed by
+  employee and month. It never stores a copy of the base data.
+- A Server Component page validates its params and passes plain data down. A
+  small Client Component merges the overlay over that data with the pure
+  `mergeReviews(base, overlay)` and renders with the same pure helpers the
+  server used: `TeamOverviewClient` (dashboard), `EmployeeReviewsPanel`
+  (employee page) and `ReviewForm` (create / edit). Because the dashboard and
+  the employee page read the same overlay, a save shows up in both at once.
+- Business rules are pure and have no React in them: `review-rules.ts` (review
+  window, create, update, merge), `review-history.ts` (timeline and overview)
+  and `validate-review.ts` (form fields). They are the part that survives the
+  move to Supabase. The form validates by hand because no schema library is
+  installed yet. When Server Actions arrive, add the Zod `schema.ts` from the
+  table above and keep these helpers behind it.
+
+### Rules for new code
+
+1. **Client props carry only what the screen shows.** The dashboard receives
+   id, name, job title and department (no email, no feedback text). The
+   employee page keeps the profile on the server and gives the client panel
+   the employee id, start month and that employee's reviews. The form receives
+   ids, the name for its heading, the month and one review.
+2. **Client modules must not import `features/reviews/mock-data.ts`.** It holds
+   the whole synthetic dataset and would ship it to the browser. Fixed period
+   constants live in `review-period.ts`; import those. After a build, check:
+   `grep -rl "placeholder text for the synthetic demo" .next/static/chunks`
+   must print nothing.
+3. **No browser storage and no module-level mutable state** for demo data.
+   The cache-boundary check only catches module-level maps named like caches,
+   so this one is a review rule.
+4. **Review routes validate on the server.** `review/[month]` calls
+   `validateReviewMonth` and `notFound()`; `generateStaticParams` prerenders
+   every employee and reviewable month (about 180 small pages). An id or month
+   outside that list ends in not-found, with the same "first request returns
+   200, later requests 404" limitation as the employee page.
+
+### Cache Components keeps left pages mounted
+
+With `cacheComponents: true`, Next.js does not unmount a page you navigate
+away from. It keeps it in the DOM, hidden, with its state, and runs its effect
+cleanups. Three consequences shape this feature:
+
+- **Do not use "on mount" to mean "once".** The saved-review message is
+  derived from the provider each render. The provider watches `usePathname()`:
+  it clears the message when the path is anything but that employee's page, and
+  it clears every change when the path leaves `/manager`. That is how "changes
+  last until you reload or leave the manager area" stays true even though the
+  manager layout may stay mounted.
+- **Do not set state in an effect to react to the path.** The provider adjusts
+  its own state during render when the path changes (React's pattern for state
+  derived from props). The `react-hooks/set-state-in-effect` lint rule rejects
+  the effect version.
+- **The form is rebuilt, not patched.** `ReviewForm` gives its body a `key`
+  and bumps it in two cases: when the route is hidden (an effect cleanup), so
+  coming back never shows an old draft, and when the review stored for its
+  employee and month changes (a render-time check on the provider's overlay,
+  which also runs while the route is hidden). The second case is why a form
+  opened again after Reset demo changes is a fresh Create form. It is skipped
+  once the manager has started typing, choosing or saving. That keeps a draft
+  safe from a change made elsewhere (the form then turns into an edit, see
+  `handleSubmit`) and means a save, which itself changes the stored review,
+  never rebuilds the form it came from.
+
+Tests for this feature: unit and component tests sit next to the code
+(`review-rules`, `review-history`, `validate-review`, `review-session*`,
+`review-form`, `employee-reviews-panel`, `team-overview-client`, and others).
+`e2e/employee-reviews.spec.ts` covers create, edit, cancel, validation,
+duplicate prevention, reset, reload, leaving the manager area, not-found
+routes, keyboard use, document structure and the 375, 768 and 1280 px layouts.
+Because a reload or `page.goto` discards the session, those tests use
+`page.goto` only to start and then move with clicks.
+
 ## Authorization hierarchy
 
 | Layer | Role |

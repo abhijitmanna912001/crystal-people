@@ -238,7 +238,7 @@ test.describe("navigation to an employee", () => {
 
       await expect(page.getByText("This page could not be found.")).toBeVisible();
       await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
-      await expect(page.getByText("The review history for this employee")).toHaveCount(0);
+      await expect(page.getByRole("heading", { name: "Monthly review history" })).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Back to overview" })).toHaveCount(0);
     }
   });

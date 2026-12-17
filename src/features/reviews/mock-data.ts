@@ -6,7 +6,8 @@
 // Review text is neutral placeholder copy picked by a deterministic seed, so
 // the data is identical on every run and in every test.
 
-import { compareMonths, monthRange, nextMonth } from "@/features/reviews/months";
+import { compareMonths, nextMonth } from "@/features/reviews/months";
+import { MOCK_REFERENCE_MONTH, MOCK_REVIEW_PERIOD } from "@/features/reviews/review-period";
 import {
   type CriterionScores,
   type MonthKey,
@@ -14,11 +15,10 @@ import {
   type Score,
 } from "@/types/performance";
 
-/**
- * The demo's "current month". A fixed value, never read from the clock, so
- * renders and tests are deterministic. No review is later than this month.
- */
-export const MOCK_REFERENCE_MONTH: MonthKey = "2026-12";
+// The review period constants live in review-period.ts (no review data), so
+// Client Components can use them without importing this file. Re-exported so
+// existing imports from here keep working.
+export { MOCK_REFERENCE_MONTH, MOCK_REVIEW_PERIOD };
 
 /** [Output Quality, Attendance, Teamwork] */
 type ScoreRow = readonly [Score, Score, Score];
@@ -282,6 +282,3 @@ export function getReviewsForEmployee(employeeId: string): Review[] {
     (a, b) => compareMonths(a.month, b.month),
   );
 }
-
-/** The 12 months ending at `MOCK_REFERENCE_MONTH`, oldest first. */
-export const MOCK_REVIEW_PERIOD: readonly MonthKey[] = monthRange("2026-01", MOCK_REFERENCE_MONTH);

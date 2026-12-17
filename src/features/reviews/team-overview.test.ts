@@ -229,3 +229,17 @@ describe("hasActiveFilters", () => {
     expect(hasActiveFilters({ ...DEFAULT_FILTERS, status: "pending" })).toBe(true);
   });
 });
+
+describe("TeamMember input", () => {
+  it("gives the same rows and metrics when employees carry only the dashboard fields", () => {
+    const members = MOCK_EMPLOYEES.map(({ id, name, jobTitle, department }) => ({
+      id,
+      name,
+      jobTitle,
+      department,
+    }));
+
+    expect(buildTeamRows(members, MOCK_REVIEWS, MOCK_REFERENCE_MONTH)).toEqual(rows);
+    expect(computeTeamMetrics(members, MOCK_REVIEWS, MOCK_REFERENCE_MONTH)).toEqual(metrics);
+  });
+});

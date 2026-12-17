@@ -5,7 +5,10 @@ import { notFound } from "next/navigation";
 
 import { PageHeader } from "@/components/layout/page-header";
 import { buttonVariants } from "@/components/ui/button";
+import { EmployeeProfile } from "@/features/employees/employee-profile";
 import { MOCK_EMPLOYEES, getEmployeeById } from "@/features/employees/mock-data";
+import { EmployeeReviewsPanel } from "@/features/reviews/employee-reviews-panel";
+import { getReviewsForEmployee } from "@/features/reviews/mock-data";
 import { cn } from "@/lib/utils";
 
 // The 20 synthetic ids are known ahead of time, so they are prerendered and
@@ -23,8 +26,10 @@ export async function generateMetadata({
   return { title: employee ? employee.name : "Employee not found" };
 }
 
-// Placeholder. The individual review view arrives in the next checkpoint.
-export default async function EmployeePlaceholderPage({
+// Server Component. The profile is rendered here; the review overview and
+// history go to a Client Component that merges the session's demo changes,
+// and it only receives the review data and the start month.
+export default async function EmployeePage({
   params,
 }: PageProps<"/manager/employees/[employeeId]">) {
   const { employeeId } = await params;
@@ -44,9 +49,12 @@ export default async function EmployeePlaceholderPage({
         title={employee.name}
         description={`${employee.jobTitle} · ${employee.department}`}
       />
-      <p className="text-sm text-muted-foreground">
-        The review history for this employee arrives in the next checkpoint.
-      </p>
+      <EmployeeProfile employee={employee} />
+      <EmployeeReviewsPanel
+        employeeId={employee.id}
+        startMonth={employee.startMonth}
+        baseReviews={getReviewsForEmployee(employee.id)}
+      />
     </div>
   );
 }
