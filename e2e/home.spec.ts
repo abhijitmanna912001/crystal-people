@@ -6,20 +6,22 @@ import { expect, test } from "./fixtures";
 
 const NOTICE = "Synthetic demo data. Not real people or real performance information.";
 
-test.describe("root redirect and login placeholder", () => {
+test.describe("root redirect and login page", () => {
   test("/ redirects to /login", async ({ page }) => {
     await page.goto("/");
 
     await expect(page).toHaveURL(/\/login$/);
     await expect(page).toHaveTitle("Sign in · Crystal People");
     await expect(page.locator("html")).toHaveAttribute("lang", "en");
-    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back" })).toBeVisible();
   });
 
-  test("the login placeholder has no form controls", async ({ page }) => {
+  test("the login page has a sign-in form", async ({ page }) => {
     await page.goto("/login");
 
-    await expect(page.locator("form, input")).toHaveCount(0);
+    await expect(page.locator("form")).toHaveCount(1);
+    await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
+    await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
   });
 });
 
@@ -166,7 +168,7 @@ test.describe("demo user menu", () => {
     await page.getByRole("menuitem", { name: "Sign out" }).click();
 
     await expect(page).toHaveURL(/\/login$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: "Welcome back" })).toBeVisible();
   });
 });
 
