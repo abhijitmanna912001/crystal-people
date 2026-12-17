@@ -1,10 +1,20 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+/*
+  The generated components use `dark:` utilities. Crystal People ships a
+  light theme only, so make `dark:` apply solely under a `.dark` class that
+  we never set. Without this line Tailwind would follow the OS setting and
+  switch those styles on for users in dark mode.
+*/
+@custom-variant dark (&:is(.dark *));
 
 /*
   Crystal People design tokens.
 
   Variable names follow the shadcn/ui convention (--background, --primary,
-  --card, ...) so the later `shadcn init` can reuse them without a rename.
+  --card, ...), so shadcn components pick these values up directly.
 
   Contrast ratios (WCAG, computed in Phase 0):
     primary-foreground (#FFFFFF) on primary (#6655DB)  5.40:1
@@ -13,6 +23,7 @@
     muted-foreground (#5A6078) on card (#FFFFFF)       6.21:1
     muted-foreground (#5A6078) on background           5.75:1
     success-foreground (#14663F) on success (#DDF5E8)  6.10:1
+    destructive (#B42318) on card / background         6.57:1 / 6.09:1
     input border (#868BA1) on card / background        3.38:1 / 3.13:1
   Text needs 4.5:1, non-text UI (input borders, focus ring) needs 3:1.
 */
@@ -37,6 +48,9 @@
 
   --accent: #ece9fc;
   --accent-foreground: #171b2d;
+
+  /* Errors and destructive actions (used by shadcn's destructive variant) */
+  --destructive: #b42318;
 
   /* Decorative dividers and card edges */
   --border: #e3e5ee;
@@ -66,6 +80,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
@@ -76,9 +91,16 @@
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
 
-  /* next/font sets --font-inter in the root layout */
+  /*
+    next/font sets --font-inter on <html> in the root layout. Reference it
+    directly: the name --font-sans must not be pointed at itself.
+  */
   --font-sans: var(--font-inter);
+  --font-heading: var(--font-inter);
 }
 
 @theme {
