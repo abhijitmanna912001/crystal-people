@@ -1,26 +1,124 @@
 @import "tailwindcss";
 
+/*
+  Crystal People design tokens.
+
+  Variable names follow the shadcn/ui convention (--background, --primary,
+  --card, ...) so the later `shadcn init` can reuse them without a rename.
+
+  Contrast ratios (WCAG, computed in Phase 0):
+    primary-foreground (#FFFFFF) on primary (#6655DB)  5.40:1
+    primary (#6655DB) on background (#F5F6FA)          5.00:1
+    foreground (#171B2D) on background (#F5F6FA)      15.80:1
+    muted-foreground (#5A6078) on card (#FFFFFF)       6.21:1
+    muted-foreground (#5A6078) on background           5.75:1
+    success-foreground (#14663F) on success (#DDF5E8)  6.10:1
+    input border (#868BA1) on card / background        3.38:1 / 3.13:1
+  Text needs 4.5:1, non-text UI (input borders, focus ring) needs 3:1.
+*/
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --background: #f5f6fa;
+  --foreground: #171b2d;
+
+  --card: #ffffff;
+  --card-foreground: #171b2d;
+
+  --popover: #ffffff;
+  --popover-foreground: #171b2d;
+
+  --primary: #6655db;
+  --primary-foreground: #ffffff;
+
+  --secondary: #eef0f7;
+  --secondary-foreground: #171b2d;
+
+  --muted: #eef0f7;
+  --muted-foreground: #5a6078;
+
+  --accent: #ece9fc;
+  --accent-foreground: #171b2d;
+
+  /* Decorative dividers and card edges */
+  --border: #e3e5ee;
+  /* Form control borders: must reach 3:1 against their surface */
+  --input: #868ba1;
+  --ring: #6655db;
+
+  /* Success: light tint for backgrounds, darker green for the text on it */
+  --success: #ddf5e8;
+  --success-foreground: #14663f;
+
+  --radius: 0.75rem;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-success: var(--success);
+  --color-success-foreground: var(--success-foreground);
+
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+
+  /* next/font sets --font-inter in the root layout */
+  --font-sans: var(--font-inter);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@theme {
+  /* One restrained card shadow, used as `shadow-card` */
+  --shadow-card: 0 1px 2px rgb(23 27 45 / 0.04), 0 1px 3px rgb(23 27 45 / 0.06);
+}
+
+@layer base {
+  /* Tailwind v4 defaults borders to currentColor; use our border token. */
+  *,
+  ::after,
+  ::before {
+    border-color: var(--border);
+  }
+
+  body {
+    background: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans), system-ui, sans-serif;
+  }
+
+  /* Visible keyboard focus everywhere (3:1+ against white and background) */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
   }
 }
 
-body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+/*
+  Respect prefers-reduced-motion for CSS animations and transitions.
+  Motion (the JS library) is configured separately with
+  <MotionConfig reducedMotion="user"> in a later phase.
+*/
+@media (prefers-reduced-motion: reduce) {
+  *,
+  ::after,
+  ::before {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
 }
