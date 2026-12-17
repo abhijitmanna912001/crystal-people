@@ -1,0 +1,6 @@
+// @path src/features/reviews/queries.ts
+import { unstable_cache } from "next/cache"; // @expect *:unstable-cache
+import { unstable_cache as cachedQuery } from "next/cache"; // @expect *:unstable-cache
+
+export const getReviews = unstable_cache(async (id: string) => id, ["reviews"]); // @expect *:unstable-cache
+export const getOther = cachedQuery(async (id: string) => id, ["other"]);

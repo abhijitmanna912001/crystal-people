@@ -1,0 +1,16 @@
+// @path src/lib/cached/scoring-guide.tsx
+// User-independent content with an explicit lifetime. Allowed only where the
+// policy approves shared caching (never under the default strict policy).
+import { cacheLife, cacheTag } from "next/cache"; // @expect strict:cache-api-outside-approved-scope
+
+export async function ScoringGuide() {
+  "use cache"; // @expect strict:use-cache-directive
+  cacheLife("max");
+  cacheTag("scoring-guide");
+  return (
+    <section>
+      <h2>Scoring guide</h2>
+      <p>Scores run from 1 to 5.</p>
+    </section>
+  );
+}

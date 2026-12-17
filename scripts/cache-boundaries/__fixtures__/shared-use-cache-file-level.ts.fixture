@@ -1,0 +1,6 @@
+// @path src/lib/data.ts
+"use cache"; // @expect *:use-cache-directive
+
+export async function getThing() {
+  return 1;
+}

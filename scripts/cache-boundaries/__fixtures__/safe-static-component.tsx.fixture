@@ -1,0 +1,32 @@
+// @path src/app/safe-static.tsx
+// Safe static Server Component. The words "use cache" and unstable_cache in
+// comments or strings are NOT violations: only real directives and code count.
+import { cache } from "react";
+import { revalidatePath, revalidateTag, updateTag } from "next/cache";
+
+const NOTE = "use cache and unstable_cache are only words here";
+
+// React cache() is per-request deduplication, not a shared cache.
+const getGreeting = cache(async (name: string) => `Hello ${name}`);
+
+export async function invalidate() {
+  revalidatePath("/manager");
+  revalidateTag("reviews", "max");
+  updateTag("reviews");
+}
+
+export function notADirective() {
+  const value = 1;
+  "use cache"; // a string expression that is not at the top of the function
+  return value;
+}
+
+export default async function SafeStatic() {
+  const greeting = await getGreeting("Crystal People");
+  return (
+    <main>
+      <h1>{greeting}</h1>
+      <p>{NOTE}</p>
+    </main>
+  );
+}

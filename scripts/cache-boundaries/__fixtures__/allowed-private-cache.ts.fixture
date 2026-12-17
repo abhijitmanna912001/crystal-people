@@ -1,0 +1,9 @@
+// @path src/features/reviews/cached.ts
+import { cacheLife } from "next/cache"; // @expect strict:cache-api-outside-approved-scope
+import { cookies } from "next/headers";
+
+export async function readOwnTheme() {
+  "use cache: private"; // @expect strict:use-cache-directive
+  cacheLife({ stale: 60 });
+  return (await cookies()).get("theme")?.value;
+}

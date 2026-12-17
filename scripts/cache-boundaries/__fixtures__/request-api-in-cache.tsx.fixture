@@ -1,0 +1,16 @@
+// @path src/lib/cached/request.tsx
+import { cacheLife } from "next/cache"; // @expect strict:cache-api-outside-approved-scope
+import { cookies, headers } from "next/headers";
+
+export async function Banner({ searchParams }: { searchParams: Promise<{ q?: string }> }) { // @expect *:cache-scope-request-api
+  "use cache"; // @expect strict:use-cache-directive
+  cacheLife("hours");
+  const store = await cookies(); // @expect *:cache-scope-request-api
+  const requestHeaders = await headers(); // @expect *:cache-scope-request-api
+  return (
+    <div>
+      {store.get("theme")?.value}
+      {requestHeaders.get("host")}
+    </div>
+  );
+}

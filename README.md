@@ -29,6 +29,8 @@ npm run dev        # http://localhost:3000
 | `npm run lint` | ESLint |
 | `npm run typecheck` | Generate route types, then `tsc --noEmit` |
 | `npm run check` | Lint and typecheck |
+| `npm run check:cache-boundaries` | Fail on caching the architecture does not approve |
+| `npm run test:scripts` | Tests for the cache-boundary check |
 | `npm run build` | Production build |
 | `npm run start` | Serve the production build |
 

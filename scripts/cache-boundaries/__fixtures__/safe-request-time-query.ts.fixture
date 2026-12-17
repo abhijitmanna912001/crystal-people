@@ -1,0 +1,24 @@
+// @path src/features/reviews/queries.ts
+import "server-only";
+
+import { cache } from "react";
+import { cookies } from "next/headers";
+
+import { createClient } from "@/lib/supabase/server";
+
+// Request-time read under the caller's own session. Supabase, cookies and
+// protected tables are fine here because there is no cache scope: RLS runs on
+// every request.
+export const getMyReviews = cache(async (employeeId: string) => {
+  const supabase = await createClient();
+  const { data: claims } = await supabase.auth.getClaims();
+  const { data } = await supabase
+    .from("performance_reviews")
+    .select("*")
+    .eq("employee_id", employeeId);
+  return { claims, data };
+});
+
+export async function readThemeCookie() {
+  return (await cookies()).get("theme")?.value;
+}

@@ -1,0 +1,10 @@
+// @path src/lib/other.ts
+export async function privateScope() {
+  "use cache: private"; // @expect *:use-cache-directive
+  return 1;
+}
+
+export async function remoteScope() {
+  "use cache: remote"; // @expect *:use-cache-directive
+  return 2;
+}

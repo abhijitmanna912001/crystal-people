@@ -10,6 +10,8 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "playwright test",
+    "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
+    "check:cache-boundaries": "node scripts/check-cache-boundaries.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "check": "npm run lint && npm run typecheck"
   },

@@ -1,0 +1,5 @@
+// @path src/app/shared.tsx
+export async function SharedCard() {
+  "use cache"; // @expect *:use-cache-directive
+  return <div>shared</div>;
+}

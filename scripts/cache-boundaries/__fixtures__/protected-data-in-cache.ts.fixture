@@ -1,0 +1,12 @@
+// @path src/lib/cached/employees.ts
+import { cacheLife } from "next/cache"; // @expect strict:cache-api-outside-approved-scope
+import { createClient } from "@/lib/supabase/server";
+
+export async function getEmployees(accessToken: string) { // @expect *:cache-scope-protected-data
+  "use cache"; // @expect strict:use-cache-directive
+  cacheLife("minutes");
+  const supabase = await createClient(); // @expect *:cache-scope-protected-data
+  const { data } = await supabase.from("employees").select("*"); // @expect *:cache-scope-protected-data
+  const hash = await supabase.rpc("compute_insight_source_hash"); // @expect *:cache-scope-protected-data
+  return { data, hash };
+}
