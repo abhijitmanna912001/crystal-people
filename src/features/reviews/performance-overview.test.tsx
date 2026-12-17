@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { getReviewsForEmployee } from "@/features/reviews/mock-data";
+import { getReviewsForEmployee } from "@/test/fixtures/reviews";
 
 import { PerformanceOverview } from "./performance-overview";
 import { buildEmployeeOverview } from "./review-history";

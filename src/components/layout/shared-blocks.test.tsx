@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SYNTHETIC_DATA_NOTICE } from "@/features/employees/mock-data";
+import { SYNTHETIC_DATA_NOTICE } from "@/features/employees/synthetic-notice";
 
 import { PageHeader } from "./page-header";
 import { SampleDataBanner } from "./sample-data-banner";

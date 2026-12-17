@@ -1,17 +1,24 @@
 import type { Metadata } from "next";
+import { Suspense } from "react";
 
 import { SampleDataBanner } from "@/components/layout/sample-data-banner";
 import { BrandMark } from "@/features/auth/brand-mark";
-import { DemoAccessLinks } from "@/features/auth/demo-access-links";
+import { DemoAccessSection } from "@/features/auth/demo-access-section";
 import { LoginForm } from "@/features/auth/login-form";
+import { SignedInGate } from "@/features/auth/signed-in-gate";
 
 export const metadata: Metadata = {
   title: "Sign in",
 };
 
-// UI only. The form validates input and explains that real authentication is
-// not built yet; it never sends or stores credentials. Synchronous on purpose:
-// no cookies, headers or params, so the page stays part of the static shell.
+// The form signs in through a Server Action (see features/auth/actions.ts).
+// Synchronous on purpose: the page reads no cookies, headers or params itself,
+// so it stays part of the static shell. The two parts that depend on the
+// request stream in behind <Suspense>:
+//   - SignedInGate: sends an already signed-in user to their own area, or says
+//     so when their account has no employee record (no redirect, so no loop);
+//   - DemoAccessSection: the demo buttons, shown only when the server has
+//     DEMO_LOGIN_ENABLED=true.
 export default function LoginPage() {
   return (
     <div className="flex min-h-full flex-1 flex-col">
@@ -51,11 +58,16 @@ export default function LoginPage() {
                 Sign in to continue to Crystal People.
               </p>
               <p className="mt-3 rounded-lg bg-muted px-3 py-2 text-sm text-muted-foreground">
-                This is a demo. The form does not sign anyone in.
+                This is a demo environment. It only holds synthetic data.
               </p>
             </div>
+            <Suspense fallback={null}>
+              <SignedInGate />
+            </Suspense>
             <LoginForm />
-            <DemoAccessLinks />
+            <Suspense fallback={null}>
+              <DemoAccessSection />
+            </Suspense>
           </section>
         </div>
       </main>

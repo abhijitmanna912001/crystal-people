@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MOCK_EMPLOYEES, getEmployeeById } from "@/features/employees/mock-data";
-import { MOCK_REVIEWS, getReviewsForEmployee } from "@/features/reviews/mock-data";
+import { MOCK_EMPLOYEES, getEmployeeById } from "@/test/fixtures/employees";
+import { MOCK_REVIEWS, MOCK_REVIEW_WINDOW, getReviewsForEmployee } from "@/test/fixtures/reviews";
 import type { MonthKey, Review } from "@/types/performance";
 
 import {
@@ -10,7 +10,10 @@ import {
   type ReviewTimelineEntry,
   type ReviewTimelineStatus,
 } from "./review-history";
-import { createReview, getReviewableMonths, mergeReviews } from "./review-rules";
+import { getReviewableMonths } from "./review-rules";
+
+// The review period is data from the database; the fixtures' 2026 window stands in for it.
+const WINDOW = MOCK_REVIEW_WINDOW;
 
 function employee(id: string) {
   const found = getEmployeeById(id);
@@ -19,7 +22,7 @@ function employee(id: string) {
 }
 
 function timelineFor(id: string) {
-  return buildReviewTimeline(employee(id), getReviewsForEmployee(id));
+  return buildReviewTimeline(employee(id), getReviewsForEmployee(id), WINDOW);
 }
 
 function monthsWith(entries: readonly ReviewTimelineEntry[], status: ReviewTimelineStatus): MonthKey[] {
@@ -31,7 +34,7 @@ describe("buildReviewTimeline", () => {
     const entries = timelineFor("emp-001");
 
     expect(entries).toHaveLength(12);
-    expect(entries.map((entry) => entry.month)).toEqual([...getReviewableMonths(employee("emp-001"))].reverse());
+    expect(entries.map((entry) => entry.month)).toEqual([...getReviewableMonths(employee("emp-001"), WINDOW)].reverse());
     expect(entries.every((entry) => entry.status === "reviewed")).toBe(true);
   });
 
@@ -97,7 +100,7 @@ describe("buildReviewTimeline", () => {
 
   it("never lists a month twice and never has a missing entry on or after the reference month", () => {
     for (const emp of MOCK_EMPLOYEES) {
-      const entries = buildReviewTimeline(emp, getReviewsForEmployee(emp.id));
+      const entries = buildReviewTimeline(emp, getReviewsForEmployee(emp.id), WINDOW);
       const months = entries.map((entry) => entry.month);
       expect(new Set(months).size, emp.id).toBe(months.length);
       expect(monthsWith(entries, "missing")).not.toContain("2026-12");
@@ -105,35 +108,36 @@ describe("buildReviewTimeline", () => {
   });
 
   it("ignores reviews that belong to another employee", () => {
-    const entries = buildReviewTimeline(employee("emp-013"), MOCK_REVIEWS);
+    const entries = buildReviewTimeline(employee("emp-013"), MOCK_REVIEWS, WINDOW);
     expect(entries).toEqual([{ status: "pending", month: "2026-12" }]);
   });
 
-  it("turns pending into reviewed once the review is created", () => {
-    const created = createReview(MOCK_REVIEWS, {
+  it("turns pending into reviewed once the review exists", () => {
+    // What the page gets after the server reads the freshly saved review.
+    const created: Review = {
+      id: "new-review-1",
       employeeId: "emp-013",
       month: "2026-12",
       scores: { outputQuality: 3, attendance: 3, teamwork: 3 },
       feedback: "First review.",
-    });
-    if (!created.ok) throw new Error("Expected create to succeed");
+    };
 
-    const entries = buildReviewTimeline(employee("emp-013"), mergeReviews(MOCK_REVIEWS, [created.review]));
+    const entries = buildReviewTimeline(employee("emp-013"), [...MOCK_REVIEWS, created], WINDOW);
 
-    expect(entries).toEqual([{ status: "reviewed", month: "2026-12", review: created.review }]);
+    expect(entries).toEqual([{ status: "reviewed", month: "2026-12", review: created }]);
   });
 
   it("turns missing into reviewed without changing other entries", () => {
     const before = timelineFor("emp-017");
-    const created = createReview(MOCK_REVIEWS, {
+    const created: Review = {
+      id: "new-review-2",
       employeeId: "emp-017",
       month: "2026-02",
       scores: { outputQuality: 2, attendance: 2, teamwork: 2 },
       feedback: "Late review.",
-    });
-    if (!created.ok) throw new Error("Expected create to succeed");
+    };
 
-    const after = buildReviewTimeline(employee("emp-017"), mergeReviews(MOCK_REVIEWS, [created.review]));
+    const after = buildReviewTimeline(employee("emp-017"), [...MOCK_REVIEWS, created], WINDOW);
 
     expect(monthsWith(after, "missing")).toEqual(["2026-11", "2026-03"]);
     expect(after).toHaveLength(before.length);
@@ -148,7 +152,7 @@ describe("buildReviewTimeline", () => {
       feedback: "Before the start month.",
     };
 
-    const entries = buildReviewTimeline(employee("emp-013"), [outside]);
+    const entries = buildReviewTimeline(employee("emp-013"), [outside], WINDOW);
 
     expect(entries.map((entry) => [entry.month, entry.status])).toEqual([
       ["2026-12", "pending"],
@@ -168,7 +172,7 @@ describe("buildReviewTimeline", () => {
   });
 
   it("is empty for an employee who has not started and has no reviews", () => {
-    expect(buildReviewTimeline({ id: "emp-x", startMonth: "2027-01" }, [])).toEqual([]);
+    expect(buildReviewTimeline({ id: "emp-x", startMonth: "2027-01" }, [], WINDOW)).toEqual([]);
   });
 });
 

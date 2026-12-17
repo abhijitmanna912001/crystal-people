@@ -44,6 +44,17 @@ type Expectation = ExpectedHttpError & { hits: number };
 export type BrowserErrorMonitor = {
   /** Declare a 4xx response this test deliberately provokes. */
   expectHttpError: (expected: ExpectedHttpError) => void;
+  /**
+   * Tolerate (but do not require) a 404 for a router SEGMENT PREFETCH of the
+   * given path. Right after a Server Action redirects (sign out, switching
+   * account) the Next.js client router can prefetch the destination with the
+   * segment key of the page it is leaving. Next answers 404 for a segment it
+   * does not have, and the router carries on with the normal navigation. It
+   * happens on some runs and not others, so it can not be declared with
+   * `expectHttpError` (which fails when the response does not occur). Only
+   * requests that carry the `next-router-segment-prefetch` header qualify.
+   */
+  tolerateSegmentPrefetchMiss: (path: string) => void;
   /** Unexpected errors seen so far plus declared responses that never came. */
   problems: () => string[];
 };
@@ -60,6 +71,7 @@ export function monitorBrowserErrors(
 ): BrowserErrorMonitor {
   const unexpected: string[] = [];
   const expectations: Expectation[] = [];
+  const toleratedSegmentMisses: string[] = [];
 
   const isOurOrigin = (url: string) => {
     try {
@@ -105,6 +117,13 @@ export function monitorBrowserErrors(
       declared.hits += 1;
       return;
     }
+    if (
+      status === 404 &&
+      response.request().headers()["next-router-segment-prefetch"] !== undefined &&
+      toleratedSegmentMisses.includes(new URL(response.url()).pathname)
+    ) {
+      return;
+    }
     unexpected.push(
       `HTTP ${status}: ${response.request().method()} ${response.url()}`,
     );
@@ -120,6 +139,9 @@ export function monitorBrowserErrors(
   });
 
   return {
+    tolerateSegmentPrefetchMiss(path) {
+      toleratedSegmentMisses.push(path);
+    },
     expectHttpError(expected) {
       if (expected.status < 400 || expected.status > 499) {
         throw new Error(

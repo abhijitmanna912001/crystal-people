@@ -3,10 +3,7 @@
 import { useMemo } from "react";
 
 import { KpiCard } from "@/components/shared/kpi-card";
-import { DemoChangesNotice } from "@/features/reviews/demo-changes-notice";
 import { formatMonth } from "@/features/reviews/months";
-import { mergeReviews } from "@/features/reviews/review-rules";
-import { useReviewSession } from "@/features/reviews/review-session";
 import type { MonthKey, Review } from "@/types/performance";
 
 import { CriterionSummary } from "./criterion-summary";
@@ -16,7 +13,7 @@ import { buildTeamRows, computeTeamMetrics, type TeamMember } from "./team-overv
 type TeamOverviewClientProps = {
   /** Only the fields the dashboard shows. No email, no start month. */
   members: readonly TeamMember[];
-  /** The synthetic reviews. Session changes are merged over them. */
+  /** Every review, without the feedback text (the dashboard never shows it). */
   reviews: readonly Review[];
   departments: readonly string[];
   /** The review period the metrics describe. */
@@ -24,10 +21,9 @@ type TeamOverviewClientProps = {
 };
 
 /**
- * The manager dashboard body. A Client Component so that reviews created or
- * edited in this session (see `ReviewSessionProvider`) change the metrics,
- * criterion summary and table immediately, without a reload. The first render
- * has an empty overlay, so it is identical to the server HTML.
+ * The manager dashboard body. A Client Component because the table filters and
+ * sorts in the browser. It receives plain data read on the server for this
+ * request (see TeamOverview); saving a review refreshes that data.
  */
 export function TeamOverviewClient({
   members,
@@ -35,17 +31,13 @@ export function TeamOverviewClient({
   departments,
   period,
 }: TeamOverviewClientProps) {
-  const { overlayReviews } = useReviewSession();
   const periodLabel = formatMonth(period);
 
-  const merged = useMemo(() => mergeReviews(reviews, overlayReviews), [reviews, overlayReviews]);
-  const metrics = useMemo(() => computeTeamMetrics(members, merged, period), [members, merged, period]);
-  const rows = useMemo(() => buildTeamRows(members, merged, period), [members, merged, period]);
+  const metrics = useMemo(() => computeTeamMetrics(members, reviews, period), [members, reviews, period]);
+  const rows = useMemo(() => buildTeamRows(members, reviews, period), [members, reviews, period]);
 
   return (
     <div className="mt-6 flex flex-col gap-6">
-      <DemoChangesNotice />
-
       <section aria-labelledby="team-metrics-heading">
         <h2 id="team-metrics-heading" className="sr-only">
           Team metrics for {periodLabel}

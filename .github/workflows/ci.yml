@@ -19,12 +19,11 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, test and build
+    name: Lint, test, database and end-to-end
     # Pinned instead of ubuntu-latest, which moves to a new Ubuntu release on
     # GitHub's schedule. Playwright's dependency installer is verified for 24.04.
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-
+    timeout-minutes: 30
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -74,21 +73,52 @@ jobs:
       - name: Unit and component tests (Vitest)
         run: npm test
 
-      - name: Cache-boundary checker tests
+      - name: Script tests (cache-boundary, build-output, Supabase helpers)
         run: npm run test:scripts
 
       - name: Cache-boundary check
         run: npm run check:cache-boundaries
 
+      # ---- Local Supabase stack (Docker is preinstalled on ubuntu-24.04) -----
+      # Starts only what the app and the tests use: Postgres, Auth (GoTrue),
+      # PostgREST and the Kong gateway. `supabase start` applies every
+      # migration and then supabase/seed.sql, so the stack comes up already
+      # seeded. Nothing here touches a hosted project and no secret is needed.
+      - name: Start local Supabase (database, auth, API)
+        env:
+          SUPABASE_NO_UPDATE_NOTIFIER: "1"
+          DO_NOT_TRACK: "1"
+        run: >
+          npx supabase start
+          -x studio,mailpit,imgproxy,storage-api,realtime,edge-runtime,logflare,vector,postgres-meta,supavisor
+
+      # Only the PUBLIC url and publishable key are exported (see
+      # scripts/local-supabase.mjs). The secret and service keys are never read.
+      - name: Export the local public Supabase settings
+        run: node scripts/local-supabase.mjs >> "$GITHUB_ENV"
+
+      - name: Database tests (pgTAP)
+        run: npm run test:db
+
+      - name: Database types are up to date (atomic check)
+        run: npm run check:db-types
+
+      - name: Integration tests (local Supabase)
+        run: npm run test:integration
+
       # The one production build in this workflow. The end-to-end step below
-      # reuses it instead of building again.
+      # reuses it instead of building again. NEXT_PUBLIC_SUPABASE_* come from
+      # the export step above.
       - name: Build
         run: npm run build
+
+      - name: Build-output security scan
+        run: npm run check:build-output
 
       - name: Install Playwright Chromium and its system dependencies
         run: npx playwright install --with-deps chromium
 
-      - name: End-to-end tests (Playwright, production build)
+      - name: End-to-end tests (Playwright, production build, local Supabase)
         id: e2e
         env:
           # Tells playwright.config.ts to start the build from the step above
@@ -108,3 +138,15 @@ jobs:
             test-results/
           if-no-files-found: warn
           retention-days: 7
+
+      # Container state and the last log lines help when the stack, not the
+      # app, is what failed. The local stack holds synthetic data only.
+      - name: Local Supabase diagnostics
+        if: ${{ failure() }}
+        run: |
+          docker ps -a --format 'table {{.Names}}\t{{.Status}}'
+          for name in db auth rest kong; do
+            echo "::group::supabase_${name}_crystal-people (last 80 lines)"
+            docker logs --tail 80 "supabase_${name}_crystal-people" 2>&1 || true
+            echo "::endgroup::"
+          done

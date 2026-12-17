@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { getEmployeeById } from "@/features/employees/mock-data";
+import { getEmployeeById } from "@/test/fixtures/employees";
 
 import { EmployeeProfile } from "./employee-profile";
 

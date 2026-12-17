@@ -1,6 +1,9 @@
 import type { Locator, Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { storageStatePath } from "./support/accounts";
+
+test.use({ storageState: storageStatePath("manager") });
 
 // Manager dashboard (Checkpoint 4). Runs against the production build.
 
@@ -77,7 +80,7 @@ test.describe("content and metrics", () => {
     await expect(
       table(page).getByRole("columnheader", { name: "Avg. score (all reviews)" }),
     ).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("Showing 20 of 20 employees");
+    await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveText("Showing 20 of 20 employees");
   });
 
   test("keeps Pending and No reviews yet visible for a new joiner", async ({ page }) => {
@@ -110,7 +113,7 @@ test.describe("search, filters and sorting", () => {
 
     await expect(bodyRows(page)).toHaveCount(1);
     await expect(page.getByRole("link", { name: "Amara Okafor" })).toBeVisible();
-    await expect(page.getByRole("status")).toHaveText("Showing 1 of 20 employees");
+    await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveText("Showing 1 of 20 employees");
   });
 
   test("filters by Pending status", async ({ page }) => {
@@ -160,7 +163,7 @@ test.describe("search, filters and sorting", () => {
 
     await expect(page.getByText("No employees match your filters")).toBeVisible();
     await expect(table(page)).toHaveCount(0);
-    await expect(page.getByRole("status")).toHaveText("Showing 0 of 20 employees");
+    await expect(page.getByRole("status").filter({ hasText: "Showing" })).toHaveText("Showing 0 of 20 employees");
 
     await page.getByRole("button", { name: "Clear filters" }).last().click();
 
@@ -194,9 +197,9 @@ test.describe("navigation to an employee", () => {
     if (!cell) throw new Error("Missing cell box");
     await page.mouse.click(cell.x + cell.width / 2, cell.y + cell.height / 2);
 
-    await expect(page).toHaveURL(/\/manager\/employees\/emp-001$/);
+    await expect(page).toHaveURL(/\/manager\/employees\/e0000000-0000-4000-8000-000000000001$/);
     await expect(page.getByRole("heading", { level: 1, name: "Amara Okafor" })).toBeVisible();
-    await expect(page).toHaveTitle("Amara Okafor · Crystal People");
+    await expect(page).toHaveTitle("Employee · Crystal People");
     await expect(
       page.getByRole("navigation", { name: "Primary" }).getByRole("link", { name: "Overview" }),
     ).toHaveAttribute("aria-current", "page");
@@ -212,36 +215,26 @@ test.describe("navigation to an employee", () => {
     await page.getByRole("link", { name: "Greta Novak" }).focus();
     await page.keyboard.press("Enter");
 
-    await expect(page).toHaveURL(/\/manager\/employees\/emp-007$/);
+    await expect(page).toHaveURL(/\/manager\/employees\/e0000000-0000-4000-8000-000000000007$/);
     await expect(page.getByRole("heading", { level: 1, name: "Greta Novak" })).toBeVisible();
   });
 
-  // Known limitation: an id outside generateStaticParams is rendered on its
-  // first request. Next streams that response with status 200 and the
-  // not-found body (plus noindex), and later requests for the same id get a
-  // real 404. Forcing a hard 404 on the first request needs
-  // `dynamicParams = false`, which the cache-boundary policy forbids.
-  //
-  // To stay deterministic the test uses an id no earlier run has seen, so the
-  // first visit is always the 200 shell and the second is always the 404.
-  // Both must show the not-found page and nothing about an employee.
-  test("an unknown employee id shows the not-found page, never an employee", async ({
-    page,
-    expectHttpError,
-  }) => {
-    const path = `/manager/employees/unknown-${Date.now()}`;
-    expectHttpError({ status: 404, url: path });
-
-    for (const visit of [1, 2]) {
-      const response = await page.goto(path);
-      expect(response?.status(), `visit ${visit}`).toBe(visit === 1 ? 200 : 404);
+  // The Server Component confirms the employee exists (RLS decides what is
+  // visible); an id that is not a uuid, or that no row matches, shows the same
+  // not-found page and nothing about an employee.
+  for (const [label, path] of [
+    ["an id that is not a uuid", "/manager/employees/unknown-employee"],
+    ["a well-formed id nobody has", "/manager/employees/e0000000-0000-4000-8000-0000000000ff"],
+  ] as const) {
+    test(`${label} shows the not-found page, never an employee`, async ({ page }) => {
+      await page.goto(path);
 
       await expect(page.getByText("This page could not be found.")).toBeVisible();
-      await expect(page.locator('meta[name="robots"]')).toHaveAttribute("content", "noindex");
+      await expect(page.locator('head meta[name="robots"]')).toHaveAttribute("content", "noindex");
       await expect(page.getByRole("heading", { name: "Monthly review history" })).toHaveCount(0);
       await expect(page.getByRole("link", { name: "Back to overview" })).toHaveCount(0);
-    }
-  });
+    });
+  }
 
   test("tab order runs search, department, status, sort, then the row links", async ({
     page,
@@ -380,7 +373,7 @@ test.describe("filter controls", () => {
       /rgb\(102, 85, 219\) 3px 0px 0px 0px inset/,
     );
     await page.keyboard.press("ArrowDown");
-    await expect(page.getByRole("option", { name: "Engineering" })).toBeFocused();
+    await expect(page.getByRole("option", { name: "Customer Success" })).toBeFocused();
     await page.keyboard.press("ArrowDown");
     await expect(page.getByRole("option", { name: "Design" })).toBeFocused();
     await page.keyboard.press("Enter");
@@ -474,7 +467,7 @@ test.describe("filter controls", () => {
       await openDashboard(page);
       await search(page).fill("a");
 
-      const card = await page.getByRole("status").locator("xpath=..").boundingBox();
+      const card = await page.getByRole("status").filter({ hasText: "Showing" }).locator("xpath=..").boundingBox();
       const boxes = await Promise.all(
         [search(page), department(page), status(page), sort(page), clear(page)].map((c) =>
           c.boundingBox(),
@@ -662,7 +655,7 @@ test.describe("responsive layout", () => {
       const departmentBox = await department(page).boundingBox();
       const statusBox = await status(page).boundingBox();
       const sortBox = await sort(page).boundingBox();
-      const card = await page.getByRole("status").locator("xpath=..").boundingBox();
+      const card = await page.getByRole("status").filter({ hasText: "Showing" }).locator("xpath=..").boundingBox();
       if (!searchBox || !departmentBox || !statusBox || !sortBox || !card) {
         throw new Error("Missing filter boxes");
       }

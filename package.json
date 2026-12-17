@@ -12,10 +12,18 @@
     "test:e2e": "playwright test",
     "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "check:cache-boundaries": "node scripts/check-cache-boundaries.mjs",
+    "check:build-output": "node scripts/check-build-output.mjs",
     "typecheck": "next typegen && tsc --noEmit",
-    "check": "npm run lint && npm run typecheck"
+    "check": "npm run lint && npm run typecheck",
+    "db:reset": "supabase db reset",
+    "db:types": "node scripts/db-types.mjs",
+    "check:db-types": "node scripts/db-types.mjs --check",
+    "test:db": "supabase test db",
+    "test:integration": "vitest run --config vitest.integration.config.mts"
   },
   "dependencies": {
+    "@supabase/ssr": "0.12.7",
+    "@supabase/supabase-js": "2.120.1",
     "class-variance-authority": "^0.7.1",
     "cn": "^0.5.2",
     "lucide-react": "^1.93.0",
@@ -23,6 +31,7 @@
     "radix-ui": "^1.9.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
+    "server-only": "0.0.1",
     "shadcn": "^4.24.1",
     "tw-animate-css": "^1.5.0"
   },

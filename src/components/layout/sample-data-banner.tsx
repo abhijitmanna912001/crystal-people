@@ -1,4 +1,4 @@
-import { SYNTHETIC_DATA_NOTICE } from "@/features/employees/mock-data";
+import { SYNTHETIC_DATA_NOTICE } from "@/features/employees/synthetic-notice";
 
 /**
  * Persistent, non-dismissible strip. It has no state and no storage, so the

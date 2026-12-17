@@ -1,3 +1,5 @@
+import { fileURLToPath } from "node:url";
+
 import { defineConfig } from "vitest/config";
 
 // Vitest config for unit and component tests.
@@ -9,6 +11,12 @@ export default defineConfig({
     // Reuse the "@/*" -> "src/*" alias from tsconfig.json so tests import
     // modules exactly like the application does.
     tsconfigPaths: true,
+    alias: {
+      // The real `server-only` package throws outside a React Server Component,
+      // which is where Vitest runs. Tests get an empty module instead. This is
+      // test configuration only: Next.js still loads the real package.
+      "server-only": fileURLToPath(new URL("./vitest.server-only-stub.ts", import.meta.url)),
+    },
   },
   test: {
     // Simulated browser DOM for rendering React components.

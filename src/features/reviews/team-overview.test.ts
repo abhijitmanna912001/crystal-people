@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { MOCK_EMPLOYEES } from "@/features/employees/mock-data";
-import { MOCK_REFERENCE_MONTH, MOCK_REVIEWS } from "@/features/reviews/mock-data";
+import { MOCK_EMPLOYEES } from "@/test/fixtures/employees";
+import { MOCK_REFERENCE_MONTH, MOCK_REVIEWS } from "@/test/fixtures/reviews";
 import { overallAverage } from "@/features/reviews/scoring";
 import {
   DEFAULT_FILTERS,
@@ -9,6 +9,7 @@ import {
   computeTeamMetrics,
   filterAndSortRows,
   hasActiveFilters,
+  listDepartments,
   type TeamFilters,
   type TeamRow,
 } from "@/features/reviews/team-overview";
@@ -241,5 +242,29 @@ describe("TeamMember input", () => {
 
     expect(buildTeamRows(members, MOCK_REVIEWS, MOCK_REFERENCE_MONTH)).toEqual(rows);
     expect(computeTeamMetrics(members, MOCK_REVIEWS, MOCK_REFERENCE_MONTH)).toEqual(metrics);
+  });
+});
+
+describe("listDepartments", () => {
+  it("lists each department once, alphabetically", () => {
+    expect(listDepartments(MOCK_EMPLOYEES)).toEqual([
+      "Customer Success",
+      "Design",
+      "Engineering",
+      "Finance",
+      "Operations",
+    ]);
+  });
+
+  it("does not depend on the order of the team", () => {
+    const reversed = [...MOCK_EMPLOYEES].reverse();
+    expect(listDepartments(reversed)).toEqual(listDepartments(MOCK_EMPLOYEES));
+  });
+
+  it("is empty for an empty team and does not modify its input", () => {
+    expect(listDepartments([])).toEqual([]);
+    const input = [{ department: "B" }, { department: "A" }];
+    listDepartments(input);
+    expect(input.map((m) => m.department)).toEqual(["B", "A"]);
   });
 });
