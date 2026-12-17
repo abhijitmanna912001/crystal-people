@@ -1,30 +1,8 @@
-import { Button } from "@/components/ui/button";
+import { redirect } from "next/navigation";
 
-// Phase 0 placeholder. It exists to prove that fonts and design tokens load.
-// It is a Server Component with no data access, so it prerenders as static.
-// The real home route (role-based redirect) arrives in Phase 2.
+// The entry point sends everyone to the sign-in placeholder. The redirect is
+// done here, not in next.config.ts, so the Cache Components config stays
+// untouched. Role-based redirects arrive with real authentication.
 export default function Home() {
-  return (
-    <main className="flex flex-1 items-center justify-center p-6">
-      <section className="w-full max-w-md rounded-xl border bg-card p-8 shadow-card">
-        <h1 className="text-2xl font-semibold tracking-tight">Crystal People</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Foundation scaffold. Design tokens and Inter font preview.
-        </p>
-
-        <div className="mt-6 flex flex-wrap items-center gap-3">
-          {/* Real shadcn Button: proves the tokens flow into generated components. */}
-          <Button>Primary</Button>
-          <Button variant="outline">Outline</Button>
-          <span className="inline-flex items-center rounded-full bg-success px-3 py-1 text-xs font-medium text-success-foreground">
-            On track
-          </span>
-          <span className="text-sm text-muted-foreground">
-            Score <span className="font-semibold tabular-nums text-foreground">4.2</span>
-            <span className="tabular-nums"> / 5</span>
-          </span>
-        </div>
-      </section>
-    </main>
-  );
+  redirect("/login");
 }
