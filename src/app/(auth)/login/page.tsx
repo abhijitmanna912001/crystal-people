@@ -18,17 +18,20 @@ export default function LoginPage() {
       <SampleDataBanner />
       <main className="grid flex-1 lg:grid-cols-2">
         {/* Brand panel: large screens only. Below lg the brand sits in the card. */}
-        <div className="hidden flex-col justify-between bg-foreground p-12 text-background lg:flex">
-          <BrandMark tone="inverse" />
-          <div className="max-w-md">
-            <p className="text-3xl font-semibold tracking-tight">
+        {/* Equal 1fr rows above and below the middle row, so the text group is
+            centred in the whole panel, not in the space left between the logo
+            and the footer (which have different heights). */}
+        <div className="hidden grid-rows-[1fr_auto_1fr] bg-foreground p-12 text-background lg:grid xl:p-16 2xl:px-24">
+          <BrandMark tone="inverse" className="self-start" />
+          <div className="w-full max-w-[34rem] 2xl:max-w-[36rem]">
+            <p className="text-3xl leading-tight font-semibold tracking-tight text-balance xl:text-4xl 2xl:text-[2.75rem]">
               Lightweight employee performance management.
             </p>
-            <p className="mt-4 text-sm text-background/80">
+            <p className="mt-5 max-w-[30rem] text-base leading-relaxed text-balance text-background/80 2xl:mt-6 2xl:text-lg">
               Clear goals, honest feedback and a shared view of how the team is doing.
             </p>
           </div>
-          <p className="text-xs text-background/70">Internal tool</p>
+          <p className="self-end text-xs text-background/70">Internal tool</p>
         </div>
 
         <div className="flex items-center justify-center p-4 sm:p-8">

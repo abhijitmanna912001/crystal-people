@@ -31,7 +31,7 @@ export function AppShell({ role, children }: AppShellProps) {
         <MobileNav role={role} />
         <span className="text-base font-semibold tracking-tight">Crystal People</span>
         <div className="ml-auto">
-          <UserMenu identity={DEMO_IDENTITIES[role]} />
+          <UserMenu identity={DEMO_IDENTITIES[role]} currentRole={role} />
         </div>
       </header>
       <div className="flex flex-1">

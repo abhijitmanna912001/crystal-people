@@ -273,3 +273,141 @@ test.describe("responsive layout", () => {
     });
   });
 });
+
+test.describe("brand panel text group", () => {
+  test.describe("desktop (1280px)", () => {
+    test.use({ viewport: { width: 1280, height: 800 } });
+
+    test("is vertically centred in the panel and no wider than 34rem", async ({ page }) => {
+      await openLogin(page);
+
+      const heading = page.getByText(BRAND_LINE);
+      const description = page.getByText(/Clear goals, honest feedback/);
+      const group = heading.locator("xpath=..");
+      const panel = group.locator("xpath=..");
+
+      const groupBox = await group.boundingBox();
+      const panelBox = await panel.boundingBox();
+      const headingBox = await heading.boundingBox();
+      const descriptionBox = await description.boundingBox();
+      if (!groupBox || !panelBox || !headingBox || !descriptionBox) {
+        throw new Error("Missing layout boxes");
+      }
+
+      // Centre of the text group equals the centre of the panel (within 2px).
+      const groupCentre = groupBox.y + groupBox.height / 2;
+      const panelCentre = panelBox.y + panelBox.height / 2;
+      expect(Math.abs(groupCentre - panelCentre)).toBeLessThan(2);
+
+      // Constrained to about 32 to 36rem (512 to 576px), and heading and
+      // description share the same left edge.
+      expect(groupBox.width).toBeGreaterThanOrEqual(512);
+      expect(groupBox.width).toBeLessThanOrEqual(576);
+      expect(Math.abs(headingBox.x - descriptionBox.x)).toBeLessThan(1);
+      expect(await hasHorizontalOverflow(page)).toBe(false);
+    });
+  });
+
+  test.describe("mobile (375px)", () => {
+    test.use({ viewport: { width: 375, height: 812 } });
+
+    test("keeps the panel hidden", async ({ page }) => {
+      await openLogin(page);
+
+      await expect(page.getByText(BRAND_LINE)).toBeHidden();
+      await expect(page.getByText(/Clear goals, honest feedback/)).toBeHidden();
+      expect(await hasHorizontalOverflow(page)).toBe(false);
+    });
+  });
+});
+
+test.describe("brand panel at laptop and desktop sizes", () => {
+  const SIZES = [
+    { width: 1280, height: 800 },
+    { width: 1366, height: 768 },
+    { width: 1440, height: 900 },
+    { width: 1920, height: 1080 },
+  ];
+
+  for (const viewport of SIZES) {
+    test.describe(`${viewport.width} x ${viewport.height}`, () => {
+      test.use({ viewport });
+
+      test("balances the text group, keeps the wrap natural and the card aligned", async ({
+        page,
+      }) => {
+        await openLogin(page);
+
+        const heading = page.getByText(BRAND_LINE);
+        const description = page.getByText(/Clear goals, honest feedback/);
+        // The brand mark container (icon plus wordmark), not just the text, so
+        // its left edge is the icon's.
+        const logo = page.getByText("Crystal People", { exact: true }).first().locator("xpath=..");
+        const footer = page.getByText("Internal tool");
+        const card = page.getByRole("region", { name: "Welcome back" });
+        const group = heading.locator("xpath=..");
+        const panel = group.locator("xpath=..");
+
+        const boxes = await Promise.all(
+          [group, panel, heading, description, logo, footer, card].map((l) => l.boundingBox()),
+        );
+        if (boxes.some((b) => !b)) throw new Error("Missing layout boxes");
+        const [groupBox, panelBox, headingBox, descBox, logoBox, footerBox, cardBox] =
+          boxes as NonNullable<(typeof boxes)[number]>[];
+
+        // Text group centred vertically in the panel; the card centred on the same axis.
+        const panelCentre = panelBox.y + panelBox.height / 2;
+        expect(Math.abs(groupBox.y + groupBox.height / 2 - panelCentre)).toBeLessThan(2);
+        expect(Math.abs(cardBox.y + cardBox.height / 2 - panelCentre)).toBeLessThan(2);
+
+        // Logo at the top and footer at the bottom, both on the text's left edge, inside the panel.
+        expect(logoBox.y).toBeLessThan(groupBox.y);
+        expect(footerBox.y).toBeGreaterThan(groupBox.y + groupBox.height);
+        expect(Math.abs(logoBox.x - headingBox.x)).toBeLessThan(2);
+        expect(Math.abs(footerBox.x - headingBox.x)).toBeLessThan(2);
+        expect(footerBox.y + footerBox.height).toBeLessThanOrEqual(panelBox.y + panelBox.height);
+
+        // Heading and description share a left edge and stay visually connected.
+        expect(Math.abs(headingBox.x - descBox.x)).toBeLessThan(1);
+        const gap = descBox.y - (headingBox.y + headingBox.height);
+        expect(gap).toBeGreaterThan(8);
+        expect(gap).toBeLessThan(40);
+
+        // Natural wrapping: two heading lines, a two-line description whose
+        // second line is not a one- or two-word orphan.
+        const lineCount = (box: { height: number }, lineHeight: number) =>
+          Math.round(box.height / lineHeight);
+        const headingLine = await heading.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+        const descLine = await description.evaluate((e) => parseFloat(getComputedStyle(e).lineHeight));
+        expect(lineCount(headingBox, headingLine)).toBe(2);
+        expect(lineCount(descBox, descLine)).toBe(2);
+        const lastLine = await description.evaluate((e) => {
+          const range = document.createRange();
+          const node = e.firstChild as Text;
+          const words = node.data.split(" ");
+          let offset = 0;
+          let currentTop = -1;
+          let line: string[] = [];
+          for (const word of words) {
+            range.setStart(node, offset);
+            range.setEnd(node, offset + word.length);
+            const top = Math.round(range.getBoundingClientRect().top);
+            if (top !== currentTop) {
+              currentTop = top;
+              line = [];
+            }
+            line.push(word);
+            offset += word.length + 1;
+          }
+          return line;
+        });
+        expect(lastLine.length).toBeGreaterThanOrEqual(4);
+
+        // Text is not crowded: the group never fills the panel width.
+        expect(groupBox.width).toBeLessThanOrEqual(576);
+        expect(panelBox.width - groupBox.width).toBeGreaterThanOrEqual(96);
+        expect(await hasHorizontalOverflow(page)).toBe(false);
+      });
+    });
+  }
+});
