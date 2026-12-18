@@ -7,10 +7,11 @@ manager-approved AI insights.
 **Status:** built and tested **locally**. A hosted Supabase demo project
 (`crystal-people-demo`) holds the migrations and synthetic data, and the `generate-insight`
 Edge Function is deployed there (ACTIVE, `verify_jwt` enabled, secret names `OPENAI_API_KEY`
-and `OPENAI_MODEL` configured). No authenticated hosted invocation, successful hosted OpenAI
-request or end-to-end hosted generation has been verified, and there is no Vercel
-deployment. AI generation has only been tested against a **mock** of OpenAI, with synthetic
-data. The demo is not ready for real employee data. Working today:
+and `OPENAI_MODEL` configured). On 19 December 2026 one live hosted generation succeeded
+from the local app against that project (synthetic data, draft left unapproved; see the
+[smoke-test record](docs/deployment.md#hosted-smoke-test-record-19-december-2026)). All
+automated tests still use a **mock** of OpenAI, there is no Vercel deployment, and the
+demo is not ready for real employee data. Working today:
 - Supabase Auth sign-in (email and password, plus one-click demo accounts),
   with sessions in cookies and roles taken from the `employees` table.
 - A manager dashboard, employee pages and a monthly review form that create
@@ -43,7 +44,7 @@ Responses API with Structured Outputs (mocked locally) · ESLint · Vitest · pg
 Playwright.
 ## Run locally
 
-Requires Node.js 24.15.0 or later (Node.js 26 also works) and a container
+Requires Node.js 24.15.0 or later within Node.js 24 (below 25) and a container
 runtime such as Docker Desktop for the local Supabase stack.
 
 ```bash
@@ -187,7 +188,7 @@ value is configured is in [docs/deployment.md](docs/deployment.md).
 - [AI Performance Insights](docs/ai-insights.md): the generation lifecycle, hashing and staleness, evidence, editing and approval, cost controls, OpenAI integration, errors and logging
 - [AI data disclosure](docs/ai-data-disclosure.md): what is sent to OpenAI, what is excluded, and what `store: false` does and does not mean
 - [Testing](docs/testing.md): every suite, what it needs, what CI runs and what it does not
-- [Deployment prerequisites](docs/deployment.md): hosted Supabase and Vercel, and where each real credential will live (the hosted database exists with synthetic data and the Edge Function is deployed with JWT verification on, but hosted invocation and OpenAI generation are unverified; Vercel is not deployed)
+- [Deployment prerequisites](docs/deployment.md): hosted Supabase and Vercel, and where each real credential will live (the hosted database exists with synthetic data, the Edge Function is deployed with JWT verification on, and one hosted generation succeeded on 19 December 2026; Vercel is not deployed and governance approvals are outstanding)
 - [Submission notes](docs/submission.md): one-page architecture, AI provider choice, workflow, known limitations, setup
 - [Folder and rendering conventions](docs/folder-conventions.md)
 - [Supabase setup, conventions, testing and environment variables](docs/supabase.md)

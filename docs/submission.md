@@ -3,9 +3,11 @@
 A short, accurate summary for reviewers. **What is and is not true today:** everything
 runs locally with synthetic data and a **mocked OpenAI**. A hosted Supabase demo project
 (`crystal-people-demo`) holds the migrations and synthetic data, and the Edge Function is
-deployed there (ACTIVE, `verify_jwt` enabled, secret names configured). No authenticated hosted
-invocation, successful hosted OpenAI request or end-to-end hosted generation has been
-verified, and there is no Vercel deployment. The demo is not ready for real employee data. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
+deployed there (active, `verify_jwt` enabled, secret names configured). One live hosted
+generation succeeded on 19 December 2026 with synthetic data and left an unapproved draft
+(see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)). There is no
+Vercel deployment, and employee notice, consent, organizational approval, DPA and MAM/ZDR
+approval are not done. The demo is not ready for real employee data. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
 for going further: [deployment.md](deployment.md).
 
 ## Technical architecture (one page)
@@ -92,21 +94,21 @@ More: [architecture.md](architecture.md), [ai-insights.md](ai-insights.md).
 
 Limitations (honest, not exhaustive):
 
-- **No real model run.** Prompts, limits and validation were exercised only against a mock.
+- **Only one real model run.** Automated tests use a mock. A single hosted generation succeeded (19 December 2026).
   A real model may fail the strict evidence rules more often than the mock, may need prompt
   adjustments, and has unknown cost and latency. This is the biggest open risk.
-- **Hosted AI generation deployed, not verified.** The `generate-insight` function is ACTIVE
+- **Hosted AI generation: one smoke test only.** The `generate-insight` function is active
   (version 1) with `verify_jwt` enabled and the secrets `OPENAI_API_KEY` and `OPENAI_MODEL`
-  configured (model `gpt-6-luna`). No authenticated invocation, successful OpenAI request,
-  model compatibility check or end-to-end generation has been verified there. A hosted demo
+  configured (model `gpt-6-luna`). One manager-initiated generation succeeded there on
+  19 December 2026; repeat runs, output quality, cost and reliability are unmeasured. A hosted demo
   database exists and its JWT signing method was observed (ES256), but Supabase and Vercel
   time limits and actual `maxDuration` behavior, the
   new-style Supabase key variables inside the function, and OpenAI account terms are all
   unverified. The GitHub workflow passed on pull request #1, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
-- **Hosted app and sign-in not verified.** Only the hosted *database* is confirmed available
-  (migrations, synthetic data, read-only checks). The application has not been deployed or
-  run against it, no sign-in through the hosted Auth has been tested end to end, and the Auth
-  site and redirect URLs still point at `localhost`.
+- **Hosted app only partly verified.** The *local* app was run against the hosted project:
+  manager and employee sign-in through hosted Auth worked on 19 December 2026. The
+  application is not deployed (no Vercel), and the Auth site and redirect URLs still point
+  at `localhost`.
 - **Free-text feedback can hold personal data**, and it is sent to OpenAI as written
   (names and emails are excluded only from the fields the system controls). There is no
   redaction. Any consent or notice requirement is outside what the software does.
@@ -144,7 +146,7 @@ Future improvements, roughly in order of value:
 
 ## Local setup and testing
 
-Needs Node.js 24.15.0 or later and Docker.
+Needs Node.js 24.15.0 or later (below 25) and Docker.
 
 ```bash
 npm ci

@@ -13,7 +13,7 @@ nowhere in what the browser or the logs receive.)
 | Lint | `npm run lint` | Node | **Yes** | ESLint, including React hooks rules |
 | Typecheck | `npm run typecheck` | Node | **Yes** | Route types, then `tsc --noEmit` over `src`, tests, scripts and e2e |
 | Unit and component | `npm test` (Vitest) | Node | **Yes** | Components, actions, queries, validators; and the Edge Function's pure modules, handler and REST adapter with **mocked** ports and a mocked OpenAI |
-| Script tests | `npm run test:scripts` | Node, Git | **Yes** | The helper scripts: cache-boundary check, build-output scan, secret and data check, Supabase env, type generation |
+| Script tests | `npm run test:scripts` | Node, Git | **Yes** | The helper scripts: Node version guard, cache-boundary check, build-output scan, secret and data check, Supabase env, type generation |
 | Cache boundaries | `npm run check:cache-boundaries` | Node | **Yes** | No shared caching of authenticated data |
 | Secrets and data | `npm run check:secrets` | Node, Git | **Yes** | No credential, private key, environment file, saved session, real-looking email or generated insight is committed, and the `.env.example` templates hold placeholders only |
 | pgTAP | `npm run test:db` | Local Supabase | **Yes** | Grants, RLS, constraints, guard triggers, hashing, staleness, approval, cost limits, in SQL |
@@ -42,11 +42,11 @@ Playwright (218 tests). PR #1 was then squash-merged into `main` at `a968e89`; t
 merge's own push run was still in progress when this was written, so it is not
 recorded here. CI runs on GitHub's runners against a **local** Supabase stack and
 mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel. The hosted
-Edge Function is deployed but untested, and Vercel is not deployed. `npm run test:functions` and `npm run test:e2e:ai`
+Edge Function was exercised once by a manual smoke test (see below), and Vercel is not deployed. `npm run test:functions` and `npm run test:e2e:ai`
 are not part of CI and have been run only locally.
 
-**Latest local runs (not CI).** These were run on a developer machine (Node 26.7; CI uses
-Node 24) against the local Supabase stack, on the final code of the shared-deadline change, and
+**Latest local runs (not CI).** These were run on a developer machine (Node 26.7, before the
+current Node 24-only engine requirement was adopted; CI uses Node 24) against the local Supabase stack, on the final code of the shared-deadline change, and
 say nothing about GitHub Actions. This change's CI results are on its pull request and are not
 recorded here; the last CI run recorded in this file is the one above.
 
@@ -62,7 +62,12 @@ recorded here; the last CI run recorded in this file is the one above.
 
 The last two were re-run successfully after the final test changes. Lint, typecheck, build and
 the cache and secrets checks also passed. All of this used the local Supabase stack and a mocked
-OpenAI. No hosted Supabase project, real OpenAI call or Vercel deployment was tested.
+OpenAI. No automated test touches a hosted Supabase project, real OpenAI or Vercel.
+
+**Manual hosted smoke test (19 December 2026).** Separate from every suite above: one live
+hosted generation succeeded and the employee-side view showed no unapproved draft. It is a
+single manual check, not automated coverage. Record and limits:
+[deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026).
 
 ## Running everything locally
 

@@ -304,6 +304,28 @@ describe("a reply that is not the contract is never shown", () => {
     expect(JSON.stringify(result)).not.toContain("SECRET-DETAIL");
   });
 
+  it.each([
+    ["an aborted request (timeout)", new DOMException("The operation was aborted. SECRET-DETAIL", "AbortError"), "timed out or was aborted"],
+    ["a timeout error", new DOMException("SECRET-DETAIL", "TimeoutError"), "timed out or was aborted"],
+    ["a network failure", new TypeError("fetch failed: https://x/?token=SECRET-DETAIL"), "network failure"],
+    ["an unrecognised send failure", new Error("SECRET-DETAIL"), "could not be sent"],
+  ])("logs %s by kind, keeps the same user message, and leaks nothing", async (_name, cause, expected) => {
+    mocks.invoke.mockResolvedValue({ data: null, error: new FunctionsFetchError(cause), response: undefined });
+    const result = await run();
+    expect(result).toMatchObject({ ok: false, error: "unavailable", message: GENERATE_MESSAGES.unavailable });
+    const logged = JSON.stringify(consoleError.mock.calls);
+    expect(logged).toContain(expected);
+    expect(logged).not.toContain("unexpected reply");
+    expect(logged).not.toContain("SECRET-DETAIL");
+    expect(mocks.revalidatePath).not.toHaveBeenCalled();
+  });
+  it("still logs a relay error and a malformed reply as an unexpected reply", async () => {
+    mocks.invoke.mockResolvedValueOnce({ data: null, error: new FunctionsRelayError(new Response("x", { status: 500 })), response: undefined });
+    mocks.invoke.mockResolvedValueOnce(httpError(502, "<html>x</html>", true));
+    await run();
+    await run();
+    expect(consoleError.mock.calls.map((call: unknown[]) => call[0])).toEqual(["Insight not generated (unexpected reply).", "Insight not generated (unexpected reply)."]);
+  });
   it("gives 'unavailable' when invoking itself throws, and leaks nothing", async () => {
     mocks.invoke.mockRejectedValue(new Error("connect ECONNREFUSED https://project.supabase.co Bearer SECRET-DETAIL"));
     const result = await run();

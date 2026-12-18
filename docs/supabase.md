@@ -26,7 +26,7 @@ are not linked. The tooling, tests and CI never link or push.
 
 ## Required tooling
 
-- **Node.js 24.15.0 or later**, and npm (see the README).
+- **Node.js 24.15.0 or later, below 25**, and npm (see the README).
 - **The Supabase CLI**, installed as an exact-pinned dev dependency
   (`supabase` in `package.json`). Use it through `npx supabase <command>`.
   It is pinned so everyone, and CI, run the same version. It installs only the
@@ -194,8 +194,10 @@ publishable and secret keys exist and the legacy `anon` and `service_role` keys 
 enabled; public sign-ups are off; the region is Mumbai; the `generate-insight` function is
 deployed (ACTIVE, version 1) with `verify_jwt` enabled; the function secret names
 `OPENAI_API_KEY` and `OPENAI_MODEL` are configured (values are never recorded here).
-Not verified: an authenticated invocation of the hosted function, a successful hosted OpenAI
-request, and end-to-end generation.
+Verified once on 19 December 2026: a manager signed in through the local app against this
+project, one hosted generation succeeded, and the employee account saw no insight afterwards
+(see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)). That is a
+single smoke test, not an exhaustive RLS or authorization review.
 
 Still open: that `getClaims()` verifies locally against that project, and the Auth site
 and redirect URLs (still `localhost`).

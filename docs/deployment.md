@@ -9,9 +9,9 @@ This page separates three different things that are easy to confuse:
 3. **Production readiness**: whether the application may be used with real people's data.
 
 The first has been done, with synthetic data only. The second is partly done: the function
-is deployed with JWT verification on and its two secrets are configured, but no hosted
-invocation, OpenAI request or end-to-end generation has been verified. The third has not
-been done.
+is deployed with JWT verification on, its two secrets are configured, and one live hosted
+generation succeeded in a smoke test on 19 December 2026 (see the
+[record](#hosted-smoke-test-record-19-december-2026)). The third has not been done.
 
 ## Current status
 
@@ -24,28 +24,70 @@ it). It can change; re-check before relying on it.
 | Migrations | **All 13 applied.** The local and remote migration lists match. |
 | Synthetic seed data | **Present:** 1 `review_settings` row, 21 employees and 164 reviews. |
 | Demo Auth accounts | **Three exist** and are linked to employee rows. All use `@example.com` addresses. |
-| AI data | **None:** 0 `ai_insights` rows and 0 `ai_insight_generations` rows. |
+| AI data | **At the earlier read-only check: none.** Since then the 19 December 2026 smoke test created one unapproved draft and its generation record (see the [record](#hosted-smoke-test-record-19-december-2026)). Counts were not re-checked for this update. |
 | Auth | Public sign-ups are off. The project uses an asymmetric (ES256) JWT signing key. Legacy `anon` and `service_role` API keys are still enabled alongside the publishable and secret keys. |
 | Auth URLs | **Not set for a real domain:** the site URL is still `http://localhost:3000` and there are no extra redirect URLs. |
-| `generate-insight` Edge Function | **Deployed and ACTIVE** (version 1) at `https://mwttntymcrrfbktgjglb.supabase.co/functions/v1/generate-insight`. **`verify_jwt` is enabled.** No authenticated invocation has been made or verified. |
-| Edge Function secrets | **Two names are configured:** `OPENAI_API_KEY` and `OPENAI_MODEL`. Values are never recorded in this repository. The configured model is `gpt-6-luna`; that the provider accepts this name with this function's request settings has **not** been verified. |
-| OpenAI | **No successful hosted OpenAI request has been verified, and no generation has been tested.** Model compatibility, latency, cost and answer validity are unknown. The OpenAI spend limit and data terms are not confirmed or reviewed here. |
+| `generate-insight` Edge Function | **Deployed and ACTIVE** (version 1) at `https://mwttntymcrrfbktgjglb.supabase.co/functions/v1/generate-insight`. **`verify_jwt` is enabled.** One authenticated invocation succeeded in the 19 December 2026 smoke test. |
+| Edge Function secrets | **Two names are configured:** `OPENAI_API_KEY` and `OPENAI_MODEL`. Values are never recorded in this repository. The configured model is `gpt-6-luna`; the provider accepted it in one successful run (19 December 2026). |
+| OpenAI | **One successful hosted request** (19 December 2026). Cost, reliability across runs and output quality are not assessed. The OpenAI spend limit and data terms are not confirmed or reviewed here. |
 | Vercel | **No Vercel project or deployment.** |
 | Production readiness | **Not ready.** Nothing in this repository approves the use of real employee data, and no employee consent or organizational approval is claimed anywhere. |
 
 What this means: the hosted **database** is ready for a synthetic-data demo. The hosted
 **Edge Function** is deployed, active and set to verify JWTs, with its secret names
-configured. The hosted **AI feature** is still **unverified**: an authenticated invocation,
-a successful OpenAI request with the configured model, and end-to-end generation and response
-handling have not been tested, and there is no Vercel deployment. The application is **not
-production-ready** and must not be used with real employee data.
+configured. The hosted **AI feature** passed one end-to-end smoke test (below). There is no
+Vercel deployment. The application is **not production-ready** and must not be used with
+real employee data.
+
+## Hosted smoke test record (19 December 2026)
+
+One manual smoke test against `crystal-people-demo`, using synthetic data only. The four
+parts below are separate kinds of evidence.
+
+**Local automated coverage (unchanged).** All automated suites use the local stack and a
+mocked OpenAI. They did not take part in this test.
+
+**Hosted deployment verification.**
+- The `generate-insight` function was deployed and active, with gateway JWT verification enabled.
+- A manager signed in through the local application configured for the hosted project.
+
+**The one live OpenAI generation.** The manager started one generation for Amara Okafor
+(synthetic) from the latest 12 synthetic monthly reviews, January to December 2026. Model
+`gpt-6-luna`. The generation record reported:
+
+| Field | Value |
+|---|---|
+| Status | `succeeded` |
+| Error code | `NULL` |
+| Input tokens | 1,868 |
+| Output tokens | 1,264 |
+| Latency | 8,915 ms |
+| Provider requests | 1 |
+| Prompt version | `insight-prompt-v1` |
+| Schema version | `insight-v1` |
+
+A draft insight was saved and stayed unapproved (`approved_by` and `approved_at` were
+`NULL`). The manager UI showed the draft and its evidence references. The draft was not
+approved, rejected, edited or regenerated afterwards and should stay that way.
+
+**Employee-side visibility.** The employee account signed in separately and saw "No insight
+has been shared with you yet." So the tested employee path did not expose the unapproved draft.
+
+**Not verified by this test:**
+- All RLS policies and authorization scenarios (one employee path was checked).
+- Production Vercel deployment, `maxDuration` behavior, and Auth site and redirect URLs.
+- Output quality, cost and reliability across repeated runs (one run only).
+- Employee notice, consent, organizational approval, DPA acceptance, and MAM/ZDR approval.
+- Approval of real employee data. The project remains synthetic-demo only and is **not
+  production-ready**.
 
 | Completed deployment and security checks | Outstanding runtime checks (unverified) |
 |---|---|
-| Function deployed, ACTIVE, version 1 | Authenticated hosted invocation |
-| `verify_jwt` enabled | Successful hosted OpenAI request and model compatibility (`gpt-6-luna`) |
-| Secret names `OPENAI_API_KEY` and `OPENAI_MODEL` configured | End-to-end hosted generation and response handling |
-| Sign-ups off; RLS enabled on every `public` table | Vercel deployment and actual `maxDuration` behavior |
+| Function deployed and active, `verify_jwt` enabled | Vercel deployment and actual `maxDuration` behavior |
+| Secret names `OPENAI_API_KEY` and `OPENAI_MODEL` configured | Output quality, cost and reliability over repeated runs |
+| One hosted generation succeeded (19 December 2026) | Exhaustive RLS and authorization testing |
+| Employee did not see the unapproved draft (one path) | Notice, consent, organizational approval, DPA, MAM/ZDR |
+| Sign-ups off; RLS enabled on every `public` table | |
 
 The commands that change a hosted project (`supabase link`, `login`, `db push`,
 `functions deploy`, `secrets set`, `config push`) are **never run by this repository's
@@ -105,7 +147,7 @@ with explicit approval:
 6. **Deploy the function:** `supabase functions deploy generate-insight` (the committed
    `config.toml` keeps `verify_jwt = true`), then set the two secrets above. **Done for
    `crystal-people-demo`:** the function is ACTIVE (version 1) with `verify_jwt` on, and
-   both secret names are configured. Authenticated invocation is not yet verified.
+   both secret names are configured. One authenticated invocation succeeded on 19 December 2026 (see the [record](#hosted-smoke-test-record-19-december-2026)).
 7. **Check the function's limits.** One 80-second deadline, started when the request
    arrives, covers every provider attempt, retry wait and the repair request. After it, only
    database calls remain, so the **estimated** latest reply is 100 seconds (80 plus two
@@ -229,7 +271,7 @@ user creation, and the pooler's own behaviour.
 
 ## Vercel
 
-- Node.js **24.15.0 or later** (`engines` in `package.json`).
+- Node.js **24.15.0 or later, below 25** (`engines` in `package.json`).
 - Framework: Next.js (App Router, Cache Components, `proxy.ts`). Build command `npm run build`.
 - Environment variables: the two `NEXT_PUBLIC_` values above, set **before** the build
   (they are inlined into the browser bundle at build time). Nothing else is required.
@@ -245,8 +287,8 @@ enabled (disable them once nothing needs them); sign-ups are off; the region is 
 `generate-insight` function is deployed (ACTIVE, version 1) with `verify_jwt` enabled and the
 secret names `OPENAI_API_KEY` and `OPENAI_MODEL` configured; Row Level Security is enabled on
 every `public` table. Still open: that `getClaims()` verifies locally in the running app, the
-Auth site and redirect URLs (still `localhost`), an authenticated invocation of the hosted
-function, and the items below.
+Auth site and redirect URLs (still `localhost`), and the items below. (An authenticated
+invocation of the hosted function succeeded once on 19 December 2026.)
 
 ## `public.rls_auto_enable()`
 The Supabase security advisor warns that `public.rls_auto_enable()` is a `SECURITY DEFINER`
@@ -258,13 +300,10 @@ error and changes nothing. Revoking execution is optional hygiene, not a securit
 a hosted change and has not been made.
 
 ## Still to verify after deployment
-- That an authenticated manager request to the hosted function succeeds and is handled by the
-  application end to end (none has been made).
 - That the Edge Function and Vercel time limits are enough for a real generation.
-- That OpenAI accepts the configured model (`gpt-6-luna`) with these request settings, how long a real answer
-  takes, what it costs, and that the answer passes the validator (the quote and evidence
-  rules are strict and a real model may need prompt changes). No hosted OpenAI request has
-  been verified as successful.
+- Over repeated runs: that `gpt-6-luna` keeps passing the validator, what it costs, and how long
+  answers take (one run succeeded in 8,915 ms; the quote and evidence rules are strict and a
+  real model may need prompt changes).
 - That Vercel deploys the app and honours `maxDuration = 120` (there is no Vercel deployment).
 - OpenAI's retention and data-control terms for the account actually used.
 - That the Supabase runtime injects the key variables the function reads (`SUPABASE_URL`, and the publishable and secret keys in either their new dictionary form or the legacy names; the function accepts both) and that the function's JWT check behaves as expected for a real signed-in manager. (`verify_jwt` is reported as enabled for the deployed function; that is a configuration state, not a tested invocation.)

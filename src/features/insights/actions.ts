@@ -104,6 +104,21 @@ async function readBody(response: Response): Promise<unknown> {
 }
 
 /**
+ * How a request that never produced a Response failed, from the NAME of the error
+ * only (never its message, which can hold a URL). supabase-js wraps whatever fetch
+ * threw in a FunctionsFetchError and keeps it in `context`. This request passes no
+ * signal of its own, so an AbortError / TimeoutError is the INVOKE_TIMEOUT_MS abort.
+ * A TypeError is how fetch reports a network failure. Anything else stays "other".
+ */
+function classifyFetchFailure(error: unknown): "aborted" | "network" | "other" | null {
+  if ((error as { name?: unknown } | null)?.name !== "FunctionsFetchError") return null;
+  const cause = (error as { context?: unknown }).context;
+  const name = typeof cause === "object" && cause !== null ? (cause as { name?: unknown }).name : undefined;
+  if (name === "AbortError" || name === "TimeoutError") return "aborted";
+  if (name === "TypeError") return "network";
+  return "other";
+}
+/**
  * Generates (or finds) an AI insight draft for one employee. On success the
  * employee page is revalidated, so the draft appears without a manual reload.
  */
@@ -135,6 +150,7 @@ export async function generateInsight(input: GenerateInsightInput): Promise<Gene
 
   // 4. Ask the Edge Function, as this user.
   let reply: GenerateReply;
+  let fetchFailure: ReturnType<typeof classifyFetchFailure> = null;
   try {
     const supabase = await createClient();
     const { data, error, response } = await supabase.functions.invoke("generate-insight", {
@@ -145,9 +161,13 @@ export async function generateInsight(input: GenerateInsightInput): Promise<Gene
     if (!error) {
       reply = parseGenerateReply(response?.status ?? 0, data);
     } else {
-      // An HTTP error from the function carries its Response. Anything else (a
-      // network failure, a timeout, a relay error) has no usable reply.
+      // An HTTP error from the function carries its Response, which is parsed.
+      // A fetch failure (timeout, abort, network) has no Response; it is classified
+      // separately by the cause's name, for the log only. A relay error, or any
+      // other error without a usable HTTP Response, stays an unexpected reply
+      // (a relay error's Response is not a contract reply, so parsing rejects it).
       const context = (error as { context?: unknown }).context;
+      fetchFailure = classifyFetchFailure(error);
       reply = context instanceof Response ? parseGenerateReply(context.status, await readBody(context)) : { kind: "bad_reply" };
       // The platform's own JWT check answers 401 in its own format.
       if (reply.kind === "bad_reply" && context instanceof Response && context.status === 401) {
@@ -162,7 +182,10 @@ export async function generateInsight(input: GenerateInsightInput): Promise<Gene
 
   // 5. Fixed text for every outcome.
   if (reply.kind === "bad_reply") {
-    console.error("Insight not generated (unexpected reply).");
+    if (fetchFailure === "aborted") console.error("Insight not generated (the request timed out or was aborted).");
+    else if (fetchFailure === "network") console.error("Insight not generated (network failure).");
+    else if (fetchFailure === "other") console.error("Insight not generated (the request could not be sent).");
+    else console.error("Insight not generated (unexpected reply).");
     return generateFailure("unavailable");
   }
   if (reply.kind === "error") {
