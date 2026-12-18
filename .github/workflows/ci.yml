@@ -78,6 +78,11 @@ jobs:
 
       - name: Cache-boundary check
         run: npm run check:cache-boundaries
+      # No credential, private key, environment file, saved browser session,
+      # real-looking email address or generated insight may be committed. Needs
+      # no Docker and no secret; it reports file, line and rule, never the value.
+      - name: Secret and data check
+        run: npm run check:secrets
 
       # ---- Local Supabase stack (Docker is preinstalled on ubuntu-24.04) -----
       # Starts only what the app and the tests use: Postgres, Auth (GoTrue),

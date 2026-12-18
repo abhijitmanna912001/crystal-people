@@ -1,0 +1,96 @@
+# Testing
+
+Every suite uses **synthetic data only** and, wherever OpenAI is involved, a **mock**.
+No suite needs a real credential, and none can reach a hosted project: the helpers
+refuse anything but a loopback Supabase URL. (The AI browser suite reads the local
+stack's own throwaway service keys from `supabase status`, only to prove they appear
+nowhere in what the browser or the logs receive.)
+
+## The suites
+
+| Suite | Command | Needs | Runs in CI | What it proves |
+|---|---|---|---|---|
+| Lint | `npm run lint` | Node | **Yes** | ESLint, including React hooks rules |
+| Typecheck | `npm run typecheck` | Node | **Yes** | Route types, then `tsc --noEmit` over `src`, tests, scripts and e2e |
+| Unit and component | `npm test` (Vitest) | Node | **Yes** | Components, actions, queries, validators; and the Edge Function's pure modules, handler and REST adapter with **mocked** ports and a mocked OpenAI |
+| Script tests | `npm run test:scripts` | Node, Git | **Yes** | The helper scripts: cache-boundary check, build-output scan, secret and data check, Supabase env, type generation |
+| Cache boundaries | `npm run check:cache-boundaries` | Node | **Yes** | No shared caching of authenticated data |
+| Secrets and data | `npm run check:secrets` | Node, Git | **Yes** | No credential, private key, environment file, saved session, real-looking email or generated insight is committed, and the `.env.example` templates hold placeholders only |
+| pgTAP | `npm run test:db` | Local Supabase | **Yes** | Grants, RLS, constraints, guard triggers, hashing, staleness, approval, cost limits, in SQL |
+| Database types | `npm run check:db-types` | Local Supabase | **Yes** | `src/types/database.ts` matches the migrations |
+| Integration | `npm run test:integration` | Local Supabase, Docker | **Yes** | Access over PostgREST for anonymous, employee and manager; the insight flow; evidence parity (TypeScript against SQL, 20 cases); **two-connection concurrency tests** (an approval racing a review edit, concurrent approvals, concurrent generation, the daily cap); API-level races |
+| Build | `npm run build` | Local Supabase public values | **Yes** | The production build compiles |
+| Build output | `npm run check:build-output` | A build | **Yes** | The build's browser files and prerendered pages hold no secret, key name, service-only function name, hidden column name, seeded email or review text |
+| Browser (existing) | `npm run test:e2e` (Playwright) | Local Supabase, a build | **Yes** | Sign-in, route isolation, the review lifecycle, the employee dashboard, the insight panels |
+| **Edge Function runtime** | `npm run test:functions` | Local Supabase, `npm run functions:serve` | **No, local only** | The real function in the real edge runtime (JWT check, REST, RLS, SQL functions) with a mocked OpenAI: authorization, caching, cooldown, cap, concurrency, stale runs, failures, logs |
+| **AI browser suite** | `npm run test:e2e:ai` | Local Supabase, `npm run functions:serve`, a build | **No, local only** | The whole AI feature in a real browser against the real function and a mocked OpenAI (47 tests; see `e2e-ai/README.md`) |
+
+**Why the last two are not in CI.** They need the Supabase edge-runtime container, a
+running `supabase functions serve`, and a mock OpenAI server on the host. The workflow
+starts the stack with `edge-runtime` excluded to stay light. Adding them is possible
+(start the edge runtime, serve the function, run the two commands) but has not been done
+or tried. Everything the Edge Function does that *can* be tested without the runtime
+(the handler, the REST adapter, configuration, every shared module) **is** in `npm test`.
+
+CI itself (`.github/workflows/ci.yml`) has **not been run on GitHub** from this
+repository: there is no remote. Its commands are the same ones listed here, and each was
+run locally in the same order.
+
+## Running everything locally
+
+One-time: Docker running, then
+
+```bash
+npm ci
+npx playwright install chromium
+npx supabase start                            # applies migrations and the seed
+cp supabase/functions/.env.example supabase/functions/.env   # placeholders are enough
+```
+
+CI-compatible checks, in the order CI runs them:
+
+```bash
+npm run lint && npm run typecheck && npm test
+npm run test:scripts && npm run check:cache-boundaries && npm run check:secrets
+set -a; eval "$(node scripts/local-supabase.mjs)"; set +a    # public URL and key only
+npm run test:db && npm run check:db-types && npm run test:integration
+npm run build && npm run check:build-output
+E2E_USE_EXISTING_BUILD=1 npm run test:e2e
+```
+
+Local-only suites (second terminal for the function):
+
+```bash
+npm run functions:serve                      # keep running; wait for "Serving functions on ..."
+npm run test:functions
+npm run test:e2e:ai                          # needs the build from above
+```
+
+## Data, baselines and repeat runs
+
+- **The seed is the baseline:** 164 reviews, none edited, three logins, no insights, no
+  runs. The suites that write restore it before and after, and the AI browser suite checks
+  it at the start and the end of the run and **fails the run** if it is not intact (this
+  caught a test that edited a seeded review and did not put it back). `npm run db:reset`
+  rebuilds everything.
+- **A seeded review is never left changed.** A test that must change one saves it first
+  and restores it afterwards, timestamp included.
+- **Auth rate limit.** The local Auth service allows 30 sign-ins per 5 minutes per IP.
+  The suites sign in once per account. A full run of both Playwright suites uses roughly
+  40. **Wait a few minutes between full runs.** Two full runs back to back once failed on
+  sign-in tests and passed after a pause; that is the likely cause but was not confirmed.
+- **No sleeping through limits.** Tests move a run's timestamp to make a 60-second
+  cooldown or a 180-second stale run "old", and observe a live countdown by polling.
+- **Concurrency tests are kept separate from single-session tests.** pgTAP is one session
+  and can not interleave two writers. `insight-concurrency.test.ts` and
+  `generation-controls.test.ts` hold one real connection open to force an exact
+  interleaving; `insight-api-races.test.ts` races independent API requests. Do not replace
+  them with unit tests.
+
+## Flakiness
+
+Checked by repetition at the end of Task 9: the AI browser suite 5 runs in a row, the three
+concurrency integration files 5 runs, the insights unit tests 5 runs, all without a failure.
+Mutation checks: with the staleness trigger disabled, or the daily cap removed, the matching
+browser test fails. See [submission.md](submission.md#known-limitations-and-future-improvements) for what was
+not covered.

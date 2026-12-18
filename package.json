@@ -13,13 +13,17 @@
     "test:scripts": "node --test \"scripts/**/*.test.mjs\"",
     "check:cache-boundaries": "node scripts/check-cache-boundaries.mjs",
     "check:build-output": "node scripts/check-build-output.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
     "typecheck": "next typegen && tsc --noEmit",
     "check": "npm run lint && npm run typecheck",
     "db:reset": "supabase db reset",
     "db:types": "node scripts/db-types.mjs",
     "check:db-types": "node scripts/db-types.mjs --check",
     "test:db": "supabase test db",
-    "test:integration": "vitest run --config vitest.integration.config.mts"
+    "test:integration": "vitest run --config vitest.integration.config.mts",
+    "functions:serve": "supabase functions serve --env-file supabase/functions/.env",
+    "test:functions": "vitest run --config vitest.functions.config.mts",
+    "test:e2e:ai": "playwright test --config playwright.ai.config.ts"
   },
   "dependencies": {
     "@supabase/ssr": "0.12.7",

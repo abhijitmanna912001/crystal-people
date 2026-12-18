@@ -10,6 +10,12 @@ export const metadata: Metadata = {
   title: "Employee",
 };
 
+// Generating an AI insight is a Server Action used on this page. It waits for
+// the generate-insight Edge Function, which stops its own work at about 100
+// seconds, so the page's Server Actions are allowed 120 (see the Next.js
+// maxDuration docs: set on the page, it applies to every Server Action used here).
+export const maxDuration = 120;
+
 // The ids are not known ahead of time any more (they are database rows), so
 // there is no generateStaticParams. `params` and `searchParams` are passed down
 // as promises and awaited inside the boundary, as docs/folder-conventions.md

@@ -1,10 +1,13 @@
 import { ArrowLeftIcon } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
 import { PageHeader } from "@/components/layout/page-header";
 import { buttonVariants } from "@/components/ui/button";
 import { getEmployee } from "@/features/employees/queries";
+import { InsightPanelSkeleton } from "@/features/insights/insight-panel";
+import { ManagerInsightSection } from "@/features/insights/insight-panel-section";
 import { EmployeeReviewsPanel } from "@/features/reviews/employee-reviews-panel";
 import { getReviewWindow, getReviewsForEmployee } from "@/features/reviews/queries";
 import { parseSavedParams } from "@/features/reviews/review-links";
@@ -56,6 +59,11 @@ export async function EmployeeDetailSection({ params, searchParams }: EmployeeDe
         window={window}
         saved={parseSavedParams(query)}
       />
+      {/* Below the review history. Its own boundary, so a slow or failing insight
+          read never holds up or breaks the review history above it. */}
+      <Suspense fallback={<InsightPanelSkeleton />}>
+        <ManagerInsightSection employeeId={employee.id} reviews={reviews} />
+      </Suspense>
     </div>
   );
 }

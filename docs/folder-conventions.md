@@ -22,6 +22,17 @@ docs/             Project documentation
 
 Directories that hold only a `.gitkeep` are placeholders for later phases.
 
+`src/features/insights/` follows the same file rules, split by audience so the
+employee's page can not reach manager code:
+
+| Files | Audience |
+|---|---|
+| `queries.ts`, `actions.ts`, `editing.ts`, `generation.ts`, `generation-status.ts`, `insight-panel*.tsx`, `insight-editor.tsx`, `generate-insight-button.tsx`, `generation-notice.tsx`, `insight-workspace.tsx` | **Manager only.** Imported only by the manager's employee page |
+| `my-insight-queries.ts`, `my-insight-view.ts`, `my-insight-panel.tsx`, `my-insight-section.tsx` | **Employee.** No argument from the request, no client component, no import of anything above |
+| `insight-view.ts`, `insight-content-view.tsx` | Shared, pure or server-rendered; no link or id leaves them unless the caller asks |
+
+`src/lib/security-guards.test.ts` fails if the employee side reaches a manager-only file.
+
 ## File naming inside `features/<name>/`
 
 | File | Rule |

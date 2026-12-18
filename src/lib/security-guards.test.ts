@@ -281,7 +281,7 @@ describe("data access (Task 7)", () => {
 
   it("every queries module is server-only and creates its client per request", () => {
     const queryFiles = SOURCE_FILES.filter(({ file }) => /(?:^|\/)queries\.ts$/.test(file));
-    expect(queryFiles.map((f) => f.file).sort()).toEqual(["features/employees/queries.ts", "features/reviews/queries.ts"]);
+    expect(queryFiles.map((f) => f.file).sort()).toEqual(["features/employees/queries.ts", "features/insights/queries.ts", "features/reviews/queries.ts"]);
     for (const { file, text } of queryFiles) {
       expect(text, file).toMatch(/^import "server-only";/m);
       expect(text, file).toMatch(/await createClient\(\)/);
@@ -289,7 +289,7 @@ describe("data access (Task 7)", () => {
   });
 
   it("queries state their authorization requirement before reading", () => {
-    for (const file of ["features/employees/queries.ts", "features/reviews/queries.ts"]) {
+    for (const file of ["features/employees/queries.ts", "features/insights/queries.ts", "features/reviews/queries.ts"]) {
       const { text } = FILES.find((f) => f.file === file)!;
       expect(text, file).toMatch(/await require(?:Role|Employee)\(/);
     }
@@ -478,5 +478,268 @@ describe("employee dashboard (Task 10)", () => {
   it("a saved review also refreshes the employee's own dashboard", () => {
     const { text } = FILES.find((f) => f.file === "features/reviews/actions.ts")!;
     expect(text).toMatch(/revalidatePath\("\/employee"\)/);
+  });
+});
+
+describe("AI insights panel (Task 11, Task 5)", () => {
+  const insightFiles = SOURCE_FILES.filter(({ file }) => file.startsWith("features/insights/"));
+  const action = () => FILES.find((f) => f.file === "features/insights/actions.ts")!;
+
+  it("exists (so the checks below are not vacuous)", () => {
+    expect(insightFiles.map((f) => f.file)).toEqual(
+      expect.arrayContaining([
+        "features/insights/actions.ts",
+        "features/insights/queries.ts",
+        "features/insights/generate-insight-button.tsx",
+        "features/insights/insight-panel-section.tsx",
+      ]),
+    );
+  });
+
+  it("is a Server Action module", () => {
+    expect(startsWithDirective(action().text, "use server")).toBe(true);
+  });
+
+  it("the action checks the caller's role from the database before it reads the input or calls anything", () => {
+    const { text } = action();
+    const role = text.indexOf('actor.role !== "manager"');
+    expect(role).toBeGreaterThan(0);
+    for (const later of ["parseInput(input)", "getEmployee(", "createClient()", "functions.invoke"]) {
+      expect(text.indexOf(later), later).toBeGreaterThan(role);
+    }
+  });
+
+  it("the action never reads a token, a session, a key or a role from the request", () => {
+    const names = identifiers("actions.ts", action().text);
+    for (const forbidden of [
+      "getSession",
+      "access_token",
+      "accessToken",
+      "refresh_token",
+      "Authorization",
+      "authorization",
+      "headers",
+      "cookies",
+      "service_role",
+      "SERVICE_ROLE",
+      "OPENAI_API_KEY",
+      "OPENAI_MODEL",
+    ]) {
+      expect(names.has(forbidden), forbidden).toBe(false);
+    }
+  });
+
+  it("nothing in the insights code names a secret, a provider setting or the service role", () => {
+    const pattern = /service_role|SERVICE_ROLE|SUPABASE_SECRET|sb_secret|OPENAI|openai\.com|api[_-]?key/i;
+    for (const { file, text } of insightFiles) {
+      // Comments may explain what is absent; code and strings may not name any of it.
+      const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+      const hits: string[] = [];
+      const visit = (node: ts.Node) => {
+        if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && pattern.test(node.text)) hits.push(node.text.slice(0, 40));
+        ts.forEachChild(node, visit);
+      };
+      visit(source);
+      expect(hits, file).toEqual([]);
+    }
+  });
+
+  it("the action logs only fixed sentences and the error CODE: never a body, a message, an id or review text", () => {
+    const source = ts.createSourceFile("actions.ts", action().text, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    const calls: string[] = [];
+    const visit = (node: ts.Node) => {
+      if (
+        ts.isCallExpression(node) &&
+        ts.isPropertyAccessExpression(node.expression) &&
+        ts.isIdentifier(node.expression.expression) &&
+        node.expression.expression.text === "console"
+      ) {
+        calls.push(node.getText(source));
+      }
+      ts.forEachChild(node, visit);
+    };
+    visit(source);
+    expect(calls.length).toBeGreaterThan(0);
+    for (const call of calls) {
+      // One argument: a string, or a template whose only substitution is an error `code`.
+      expect(call, call).toMatch(/^console\.error\((?:"[^"$]*"|`[^`$]*(?:\$\{(?:reply\.)?code\}[^`$]*)?`)\)$/);
+    }
+  });
+
+  it("no log line anywhere in the insights code carries data (no console call outside the action's fixed sentences)", () => {
+    for (const { file, text } of insightFiles.filter((f) => f.file !== "features/insights/actions.ts")) {
+      expect(text, file).not.toMatch(/console\.(log|info|warn|error|debug)\(/);
+    }
+  });
+
+  it("the action revalidates only after a draft exists, and never inside a failure path", () => {
+    const { text } = action();
+    expect(text.indexOf("revalidatePath(")).toBeGreaterThan(text.lastIndexOf('reply.kind === "error"'));
+  });
+
+  it("client components here only reach the server through the Server Action", () => {
+    const clients = insightFiles.filter(({ text }) => startsWithDirective(text, "use client"));
+    expect(clients.map((c) => c.file)).toEqual([
+      "features/insights/generate-insight-button.tsx",
+      "features/insights/insight-editor.tsx",
+      "features/insights/insight-workspace.tsx",
+    ]);
+    for (const { text } of clients) {
+      expect(text).not.toMatch(/@\/lib\/supabase|@\/lib\/auth|server-only|next\/headers|queries"/);
+    }
+  });
+
+  it("only two places import the insights code: the manager's employee page and the employee's own insight section", () => {
+    const importers = SOURCE_FILES.filter(({ file, text }) => !file.startsWith("features/insights/") && /from "@\/features\/insights\//.test(text)).map(
+      (f) => f.file,
+    );
+    expect(importers).toEqual(["app/(employee)/employee/page.tsx", "features/employees/employee-detail-section.tsx"]);
+    // And that section is only rendered by the manager route.
+    const users = SOURCE_FILES.filter(({ text }) => /employee-detail-section/.test(text)).map((f) => f.file);
+    expect(users.every((file) => file.startsWith("app/(manager)/") || file === "features/employees/employee-detail-section.tsx")).toBe(true);
+  });
+
+  describe("the employee's own insight (Task 7)", () => {
+    const MANAGER_ONLY = [
+      "actions.ts",
+      "queries.ts",
+      "editing.ts",
+      "generation.ts",
+      "generate-insight-button.tsx",
+      "generation-notice.tsx",
+      "generation-status.ts",
+      "insight-editor.tsx",
+      "insight-panel.tsx",
+      "insight-panel-section.tsx",
+      "insight-workspace.tsx",
+    ].map((name) => `features/insights/${name}`);
+    const find = (file: string) => SOURCE_FILES.find((f) => f.file === file);
+    /** Every source file reachable from `entry` through its relative and alias imports (this app's code only). */
+    const closure = (entry: string): Set<string> => {
+      const seen = new Set<string>();
+      const visit = (file: string) => {
+        if (seen.has(file)) return;
+        seen.add(file);
+        const found = find(file);
+        if (!found) return;
+        for (const match of found.text.matchAll(/from "([^"]+)"/g)) {
+          const spec = match[1];
+          let base: string | null = null;
+          if (spec.startsWith("@/")) base = spec.slice(2);
+          else if (spec.startsWith("./") || spec.startsWith("../")) base = path.posix.normalize(path.posix.join(path.posix.dirname(file), spec));
+          if (base === null) continue;
+          const resolved = [`${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`, base].find((candidate) => find(candidate));
+          if (resolved) visit(resolved);
+        }
+      };
+      visit(entry);
+      return seen;
+    };
+    const ENTRY = "app/(employee)/employee/page.tsx";
+    const queries = () => find("features/insights/my-insight-queries.ts")!;
+    const section = () => find("features/insights/my-insight-section.tsx")!;
+
+    it("exists (so the checks below are not vacuous)", () => {
+      expect(queries()).toBeDefined();
+      expect(section()).toBeDefined();
+      expect(closure(ENTRY).has("features/insights/my-insight-section.tsx")).toBe(true);
+    });
+    it("nothing the employee's page loads can reach a manager-only insight module", () => {
+      const reached = closure(ENTRY);
+      for (const file of MANAGER_ONLY) expect(reached.has(file), `the employee page reaches ${file}`).toBe(false);
+    });
+    it("the files the employee's page loads carry no client component from the insights code", () => {
+      for (const file of closure(ENTRY)) {
+        if (!file.startsWith("features/insights/")) continue;
+        expect(startsWithDirective(find(file)!.text, "use client"), file).toBe(false);
+        expect(startsWithDirective(find(file)!.text, "use server"), file).toBe(false);
+      }
+    });
+    it("the query takes no argument, checks the employee role first, and filters on the session's id", () => {
+      const { text } = queries();
+      expect(text).toMatch(/getMyApprovedInsight = cache\(async \(\)/);
+      expect(text.indexOf('await requireRole("employee")')).toBeGreaterThan(0);
+      expect(text.indexOf('await requireRole("employee")')).toBeLessThan(text.indexOf("createClient()"));
+      expect(text).toMatch(/\.eq\("employee_id", me\.id\)/);
+      expect(text).toMatch(/\.eq\("status", "approved"\)/);
+      expect(text).toMatch(/\.is\("stale_at", null\)/);
+    });
+    it("the section and query take nothing from the request", () => {
+      for (const { file, text } of [queries(), section()]) {
+        const names = identifiers(file, text);
+        for (const name of ["params", "searchParams", "employeeId", "insightId", "headers", "cookies", "formData"]) {
+          expect(names.has(name), `${file} uses ${name}`).toBe(false);
+        }
+      }
+    });
+    it("never reads the actor columns, the provenance function or the generation records", () => {
+      for (const file of closure(ENTRY)) {
+        if (!file.startsWith("features/insights/")) continue;
+        const { text } = find(file)!;
+        expect(text, file).not.toMatch(/created_by|approved_by|get_ai_insight_provenance|ai_insight_generations|generation_id|source_review_hash|getInsightProvenance/);
+      }
+    });
+    it("uses no service key, no secret and no manager link", () => {
+      for (const file of closure(ENTRY)) {
+        if (!file.startsWith("features/insights/")) continue;
+        const { text } = find(file)!;
+        expect(text, file).not.toMatch(/service_role|SERVICE_ROLE|OPENAI|sb_secret/);
+      }
+      expect(find("features/insights/my-insight-panel.tsx")!.text).not.toMatch(/\/manager|href=|<Link/);
+    });
+  });
+
+  describe("edit, approve and reject actions", () => {
+    const body = (name: string) => {
+      const text = action().text;
+      const start = text.indexOf(`export async function ${name}(`);
+      expect(start).toBeGreaterThan(0);
+      const next = text.indexOf("\nexport async function ", start + 1);
+      return text.slice(start, next === -1 ? undefined : next);
+    };
+    it.each(["saveInsightDraft", "approveInsight", "rejectInsight"])("%s checks the manager role before it reads the input", (name) => {
+      const text = body(name);
+      expect(text.indexOf("await managerOnly()")).toBeGreaterThan(0);
+      expect(text.indexOf("await managerOnly()")).toBeLessThan(text.indexOf("parseInsightId("));
+    });
+    it.each(["approveInsight", "rejectInsight"])("%s requires confirm to be exactly true", (name) => {
+      expect(body(name)).toContain("confirm !== true");
+    });
+    it("status comes from the action, and no approver or time is read from the input", () => {
+      const text = action().text;
+      expect(text).not.toMatch(/record\.(status|approvedBy|approved_by|approvedAt|approved_at|createdBy|created_by|staleAt)/);
+      expect(text).not.toMatch(/approved_by|approved_at|created_by/);
+      expect(body("approveInsight")).toContain('status: "approved"');
+      expect(body("rejectInsight")).toContain('status: "rejected"');
+    });
+    it("writes only through the signed-in user's client, never a service role", () => {
+      expect(action().text).not.toMatch(/service_role|SERVICE_ROLE|createAdminClient/);
+    });
+    it("the insight queries never select the two actor columns", () => {
+      const { text } = FILES.find((f) => f.file === "features/insights/queries.ts")!;
+      expect(text).not.toMatch(/select\([^)]*(created_by|approved_by)/);
+      expect(text).not.toMatch(/select\("\*"\)|select\(\)/);
+    });
+  });
+  it("the insight query refuses anyone who is not a manager before it reads", () => {
+    const { text } = FILES.find((f) => f.file === "features/insights/queries.ts")!;
+    expect(text.indexOf('await requireRole("manager")')).toBeGreaterThan(0);
+    expect(text.indexOf('await requireRole("manager")')).toBeLessThan(text.indexOf("createClient()"));
+  });
+
+  it("the employee dashboard body and layout do not import or name the insights code (the page adds its own section, checked above)", () => {
+    for (const file of ["features/reviews/my-performance-section.tsx", "app/(employee)/layout.tsx"]) {
+      const found = FILES.find((f) => f.file === file);
+      expect(found, file).toBeDefined();
+      expect(found!.text, file).not.toMatch(/insights/i);
+    }
+    const page = FILES.find((f) => f.file === "app/(employee)/employee/page.tsx")!.text;
+    const imported = [...page.matchAll(/from "(@\/features\/insights\/[^"]+)"/g)].map((m) => m[1]).sort();
+    expect(imported).toEqual(["@/features/insights/my-insight-panel", "@/features/insights/my-insight-section"]);
+  });
+
+  it("sets a maxDuration on the page that hosts the action, as the Next.js docs describe for Server Actions", () => {
+    const page = FILES.find((f) => f.file === "app/(manager)/manager/employees/[employeeId]/page.tsx")!;
+    expect(page.text).toMatch(/export const maxDuration = \d+;/);
   });
 });

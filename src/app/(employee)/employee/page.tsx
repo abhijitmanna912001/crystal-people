@@ -3,6 +3,8 @@ import { Suspense } from "react";
 
 import { PageHeader } from "@/components/layout/page-header";
 import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { MyInsightSkeleton } from "@/features/insights/my-insight-panel";
+import { MyInsightSection } from "@/features/insights/my-insight-section";
 import { MyPerformance } from "@/features/reviews/my-performance-section";
 
 export const metadata: Metadata = {
@@ -22,6 +24,12 @@ export default function EmployeePage() {
       <Suspense fallback={<PageSkeleton showHeader={false} />}>
         <MyPerformance />
       </Suspense>
+      {/* Its own boundary: a slow or failing insight read never holds up or breaks the dashboard above. */}
+      <div className="mt-6">
+        <Suspense fallback={<MyInsightSkeleton />}>
+          <MyInsightSection />
+        </Suspense>
+      </div>
     </>
   );
 }

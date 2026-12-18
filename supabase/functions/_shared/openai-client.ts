@@ -1,0 +1,174 @@
+// Sends one Responses API request, with a timeout and bounded retries.
+//
+// PURE: it reads no environment variable. The caller (the Edge Function) passes
+// the API key, the base URL (already vetted by resolveOpenAiBaseUrl), fetch,
+// a sleep function and a clock. That is what lets the tests run it with a fake
+// fetch and no key, and what keeps the key out of this file.
+//
+// The key is used in exactly one place, the Authorization header, and appears
+// in no returned value, no thrown error and no log line (there is no logging
+// here). Upstream error BODIES are read only for OpenAI's short `error.code`;
+// the message text is discarded.
+//
+// Retries (transport level only): timeouts, network errors, HTTP 408, 429 (not
+// "insufficient_quota") and 5xx are retried with exponential backoff and jitter,
+// honouring Retry-After, up to `maxRetries` retries and never past `deadlineMs`.
+// 400/401/403/404/422 and the rest are never retried.
+
+import { failure, failureForHttpStatus, type GenerationFailure } from "./errors.ts";
+import { RESPONSES_PATH, type ResponsesRequestBody } from "./openai-request.ts";
+import { hasStrippableCharacters } from "./text.ts";
+
+/** The part of `fetch` this module uses, so tests can supply a fake. */
+export type FetchLike = (
+  url: string,
+  init: { method: "POST"; headers: Record<string, string>; body: string; signal: AbortSignal },
+) => Promise<{
+  status: number;
+  headers: { get(name: string): string | null };
+  text(): Promise<string>;
+}>;
+
+export type ClientOptions = {
+  /** Passed in by the caller. Never read from the environment here. */
+  apiKey: string;
+  /** From resolveOpenAiBaseUrl. */
+  baseUrl: string;
+  fetchFn: FetchLike;
+  /** Per attempt. */
+  timeoutMs: number;
+  maxRetries: number;
+  /** Total time allowed for all attempts and waits. */
+  deadlineMs: number;
+  sleep: (ms: number) => Promise<void>;
+  /** 0 <= x < 1. */
+  random: () => number;
+  now: () => number;
+};
+
+export type CallResult =
+  | { ok: true; json: unknown; attempts: number }
+  | { ok: false; failure: GenerationFailure; attempts: number };
+
+const MAX_BODY_CHARS = 1_000_000;
+const BASE_BACKOFF_MS = 500;
+const MAX_BACKOFF_MS = 8000;
+const MAX_RETRY_AFTER_MS = 10_000;
+
+/**
+ * How long to wait before retry number `retryIndex` (0 for the first retry).
+ * Exponential from 500 ms, capped at 8 s, with "equal jitter" (half fixed, half
+ * random). A numeric Retry-After header (seconds) raises the wait to at least
+ * that, capped at 10 s.
+ */
+export function backoffMs(retryIndex: number, retryAfterHeader: string | null, random: () => number): number {
+  const ceiling = Math.min(MAX_BACKOFF_MS, BASE_BACKOFF_MS * 2 ** retryIndex);
+  const jittered = ceiling / 2 + (ceiling / 2) * random();
+  const seconds = retryAfterHeader !== null && /^\d{1,4}$/.test(retryAfterHeader.trim()) ? Number(retryAfterHeader) : null;
+  const requested = seconds === null ? 0 : Math.min(MAX_RETRY_AFTER_MS, seconds * 1000);
+  return Math.round(Math.max(jittered, requested));
+}
+
+/** OpenAI's short error code from an error body, or null. The message text is never read. */
+function errorCodeOf(text: string): string | null {
+  try {
+    const body: unknown = JSON.parse(text);
+    if (typeof body === "object" && body !== null && "error" in body) {
+      const error = (body as { error: unknown }).error;
+      if (typeof error === "object" && error !== null && "code" in error) {
+        const code = (error as { code: unknown }).code;
+        if (typeof code === "string" && /^[a-z0-9_]{1,64}$/.test(code)) return code;
+      }
+    }
+  } catch {
+    // Not JSON. There is no code.
+  }
+  return null;
+}
+
+/** A 200 reply whose status says the run failed on OpenAI's side in a way worth retrying. */
+function isRetryableFailedBody(json: unknown): boolean {
+  if (typeof json !== "object" || json === null) return false;
+  const { status, error } = json as { status?: unknown; error?: unknown };
+  if (status !== "failed" || typeof error !== "object" || error === null) return false;
+  const code = (error as { code?: unknown }).code;
+  return code === "server_error" || code === "rate_limit_exceeded";
+}
+
+type Attempt =
+  | { kind: "ok"; json: unknown }
+  | { kind: "failed"; failure: GenerationFailure; retryAfter: string | null };
+
+async function attemptOnce(options: ClientOptions, body: string): Promise<Attempt> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  try {
+    const response = await options.fetchFn(`${options.baseUrl}${RESPONSES_PATH}`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
+      body,
+      signal: controller.signal,
+    });
+    const retryAfter = response.headers.get("retry-after");
+    const text = await response.text();
+
+    if (response.status < 200 || response.status > 299) {
+      return {
+        kind: "failed",
+        failure: failureForHttpStatus(response.status, errorCodeOf(text.slice(0, 10_000))),
+        retryAfter,
+      };
+    }
+    if (text.length === 0 || text.length > MAX_BODY_CHARS) {
+      return { kind: "failed", failure: failure("malformed_response", { httpStatus: response.status }), retryAfter: null };
+    }
+    let json: unknown;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      return { kind: "failed", failure: failure("malformed_response", { httpStatus: response.status }), retryAfter: null };
+    }
+    if (isRetryableFailedBody(json)) {
+      return { kind: "failed", failure: { ...failure("http_5xx", { httpStatus: response.status }) }, retryAfter };
+    }
+    return { kind: "ok", json };
+  } catch {
+    // An abort is our timeout. Anything else is a network-level failure. The
+    // thrown error is dropped on purpose: it may name the URL or carry headers.
+    return {
+      kind: "failed",
+      failure: failure(controller.signal.aborted ? "request_timeout" : "network_error"),
+      retryAfter: null,
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function callResponsesApi(options: ClientOptions, request: ResponsesRequestBody): Promise<CallResult> {
+  // A key with whitespace or a control character could inject headers.
+  if (options.apiKey.length === 0 || /\s/.test(options.apiKey) || hasStrippableCharacters(options.apiKey)) {
+    return { ok: false, failure: failure("invalid_api_key"), attempts: 0 };
+  }
+
+  const body = JSON.stringify(request);
+  const started = options.now();
+  let attempts = 0;
+
+  for (;;) {
+    attempts += 1;
+    const result = await attemptOnce(options, body);
+    if (result.kind === "ok") return { ok: true, json: result.json, attempts };
+
+    const retriesUsed = attempts - 1;
+    if (!result.failure.retryable || retriesUsed >= options.maxRetries) {
+      return { ok: false, failure: result.failure, attempts };
+    }
+    const wait = backoffMs(retriesUsed, result.retryAfter, options.random);
+    // Never start a wait the deadline can not afford, with room left for the attempt.
+    if (options.now() - started + wait + options.timeoutMs > options.deadlineMs) {
+      return { ok: false, failure: result.failure, attempts };
+    }
+    await options.sleep(wait);
+  }
+}

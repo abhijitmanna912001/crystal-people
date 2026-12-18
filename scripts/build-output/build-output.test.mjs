@@ -21,6 +21,10 @@ const probes = {
   "supabase-publishable-key": `k=sb_publishable_${"b".repeat(24)}`,
   jwt: `t=${["eyJ" + "a".repeat(12), "eyJ" + "b".repeat(12), "c".repeat(12)].join(".")}`,
   "service-role": '{"role":"service_role"}',
+  "openai-key": `k=sk-proj-${"c".repeat(30)}`,
+  "provider-setting": "const key = process.env.OPENAI_API_KEY",
+  "service-only-function": "supabase.rpc('start_ai_generation', {})",
+  "hidden-insight-column": "select=id,approved_by",
   "demo-password": "pw=crystal-demo-2026",
 };
 
@@ -73,6 +77,25 @@ describe("scanBuildOutput", () => {
     });
   }
 
+  test("the OpenAI key rule recognises every key shape and ignores ordinary words ending in sk", () => {
+    const rule = RULES.find((r) => r.id === "openai-key");
+    const hits = [`sk-proj-${"a".repeat(30)}`, `sk-svcacct-${"a".repeat(30)}`, `sk-admin-${"a".repeat(30)}`, `sk-${"A1".repeat(20)}`, `Bearer sk-proj-${"x_-".repeat(10)}`];
+    for (const text of hits) assert.ok(rule.pattern.test(text), text.slice(0, 14));
+    const misses = [
+      "className=\"task-list-container-with-a-long-name-here\"",
+      "risk-assessment-for-the-quarterly-summary-report",
+      "disk-usage-indicator-component-wrapper",
+      "sk-short",
+      "ask-me-anything-about-everything-you-want",
+    ];
+    for (const text of misses) assert.ok(!rule.pattern.test(text), text.slice(0, 20));
+  });
+  test("the provider-setting rule recognises the three names and nothing broader", () => {
+    const rule = RULES.find((r) => r.id === "provider-setting");
+    for (const name of ["OPENAI_API_KEY", "OPENAI_MODEL", "OPENAI_BASE_URL"]) assert.ok(rule.pattern.test(`x ${name} y`), name);
+    assert.ok(!rule.pattern.test("an OpenAI-powered insight"));
+    assert.ok(!rule.pattern.test("OPENAI"));
+  });
   test("has a probe for every rule (so a new rule cannot go untested)", () => {
     assert.deepEqual(Object.keys(probes).sort(), RULES.map((r) => r.id).sort());
   });

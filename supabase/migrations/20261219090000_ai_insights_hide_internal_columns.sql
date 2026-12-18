@@ -1,0 +1,13 @@
+-- AI insights: two more columns nobody needs to read through the table.
+--
+-- The previous migration hid created_by and approved_by. Two more columns are
+-- internal bookkeeping that no screen shows:
+--   * generation_id: the id of the run that produced the insight. Runs are
+--     manager-only records, and an employee has no use for the id of one.
+--   * source_review_hash: the fingerprint of the reviews the insight was made
+--     from. It is only ever compared inside the database (by the row policy and
+--     the approval guard), never displayed.
+-- Both can still be read by the policy, the guards and the SECURITY DEFINER
+-- functions. Only the Data API loses them, for managers and employees alike
+-- (they share the `authenticated` role). Row visibility is unchanged.
+revoke select (generation_id, source_review_hash) on table public.ai_insights from authenticated;

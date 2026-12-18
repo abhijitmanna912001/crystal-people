@@ -408,6 +408,15 @@ deno_version = 2
 # [edge_runtime.secrets]
 # secret_key = "env(SECRET_VALUE)"
 
+# generate-insight: called only by the Next.js server, with the signed-in
+# manager's own JWT. The platform rejects a request without a valid JWT before
+# the function runs; the function then verifies the caller again and checks the
+# manager role in the database itself. Never set this to false.
+# Provider secrets (OPENAI_*) come from supabase/functions/.env locally. They are
+# not set here, and `supabase secrets set` is never run by this project.
+[functions.generate-insight]
+verify_jwt = true
+
 [analytics]
 enabled = true
 port = 54327

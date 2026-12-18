@@ -1,8 +1,10 @@
 # Supabase
 
 The app uses a **local** Supabase stack: Postgres with Row Level Security,
-Supabase Auth, and a synthetic seed. There is no Edge Function and no hosted
-project yet. Nothing here pushes, links or deploys to a hosted project.
+Supabase Auth, an Edge Function (`generate-insight`) and a synthetic seed. There is no
+hosted project yet. Nothing here pushes, links or deploys to a hosted project. For what
+the schema, policies and function do, see [architecture.md](architecture.md) and
+[ai-insights.md](ai-insights.md); for what hosting needs, [deployment.md](deployment.md).
 
 ## Local development vs hosted Supabase
 
@@ -48,17 +50,17 @@ npx supabase stop              # keeps your local data
 
 The CLI prints local URLs and keys. Default local ports are 54321 (API),
 54322 (Postgres), 54323 (Studio) and 54324 (email test inbox). The Next.js
-app uses 3000, and Playwright uses 3100, so there is no clash.
+app uses 3000, the existing Playwright suite 3100 and the AI browser suite 3101, and the mocked OpenAI listens on 54399 (its control port on 54398), so there is no clash.
 
 ## Files
 
 | Path | Purpose |
 |---|---|
 | `supabase/config.toml` | Local stack settings. Validate with `npx supabase config validate`. |
-| `supabase/migrations/` | Schema changes, one SQL file per change: core schema, private helpers, review guards, RLS policies. |
-| `supabase/tests/database/` | pgTAP tests for grants, RLS, constraints and triggers (`npm run test:db`). |
+| `supabase/migrations/` | Schema changes, one SQL file per change: core schema, private helpers, review guards, RLS policies, then the AI insight tables, hashing and staleness, guards, draft creation, RLS, hidden columns, and generation controls. |
+| `supabase/tests/database/` | pgTAP tests for grants, RLS, constraints, triggers and the insight rules (`npm run test:db`). |
 | `supabase/seed.sql` | Local synthetic seed data and three demo logins (see "Local demo data and accounts"). |
-| `supabase/functions/` | Edge Functions. Does not exist yet (Phase 7). |
+| `supabase/functions/` | The `generate-insight` Edge Function and the shared insight modules. See `supabase/functions/README.md`. |
 | `supabase/.gitignore` | Keeps CLI state, env files and signing keys out of Git. |
 
 The CLI creates `config.jsonc` by default since version 3.4. This project uses
@@ -121,7 +123,7 @@ The rule: **each secret lives in exactly one place**, and the service-role
 | `NEXT_PUBLIC_SUPABASE_URL` | `.env.local`, Vercel | Yes, shipped to the browser | Next.js server and browser clients |
 | `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` | `.env.local`, Vercel | Yes, designed to be public. RLS is what protects data. | Next.js |
 | `DEMO_LOGIN_ENABLED`, `DEMO_PASSWORD` | `.env.local`, Vercel (server-only) | No `NEXT_PUBLIC_` prefix. A public demo credential for synthetic data. | The one-click demo buttons (server actions only) |
-| `OPENAI_API_KEY`, `OPENAI_MODEL` | **Supabase function secrets only** | No | The `generate-insight` Edge Function (Phase 7) |
+| `OPENAI_API_KEY`, `OPENAI_MODEL`, `OPENAI_BASE_URL` | **Supabase function secrets only** (`supabase/functions/.env` locally, placeholders only) | No | The `generate-insight` Edge Function. See [deployment.md](deployment.md#where-each-real-value-lives) |
 | Supabase URL and keys inside a function | Provided by the Edge Function runtime | No | Only where the function needs them |
 
 Rules:
@@ -132,7 +134,9 @@ Rules:
   they are never copied into `.env` files. Supabase documents a
   `@supabase/server` helper for this and is deprecating the legacy `anon` and
   `service_role` keys in early 2027, so new code uses publishable and secret
-  keys. Phase 7 decides the exact function pattern.
+  keys. The function reads the injected variables in either form (the new
+  key dictionaries, or the legacy single keys) and calls PostgREST and Auth over
+  plain HTTP; whether a hosted runtime injects them as expected is not verified.
 - Local-only values go in `.env.local` (git-ignored). `.env.example` lists names
   only. `supabase/functions/.env*` and `supabase/signing_keys*.json` are
   git-ignored too.
@@ -166,7 +170,7 @@ Findings from the official Supabase docs, and how this app applies them.
 - **Edge Functions.** The platform `verify_jwt` check accepts both legacy HS256
   tokens and asymmetric signing keys, so key rotation does not force
   `verify_jwt = false`. The function still checks the caller's identity and
-  manager role itself (Phase 7). `getClaims()` is meant for tokens issued by
+  manager role itself (it asks the Auth server and reads `employees` as the caller). `getClaims()` is meant for tokens issued by
   Supabase Auth only.
 - **Local development needs no signing-key setup.** The signing-key state of a
   hosted project can only be checked once one exists (see below).
@@ -194,8 +198,12 @@ decision, because rotation affects every signed-in user.
 
 ## Testing against the local stack
 Every layer below runs only against a loopback Supabase URL and refuses
-anything else. None of them needs a secret: the helpers read only the public
-URL and publishable key (`node scripts/local-supabase.mjs`), and privileged
+anything else. The full list of suites, which run in CI and which do not, is in
+[testing.md](testing.md). None of them needs a real secret: the helpers read only the public
+URL and publishable key (`node scripts/local-supabase.mjs`), with one deliberate
+exception: the AI browser suite reads the local stack's own service keys from
+`npx supabase status` (throwaway values that exist only on your machine) so it
+can prove they appear nowhere in what the browser or the logs receive. And privileged
 setup (restoring the seed baseline, creating a login with no employee record)
 runs as the local `postgres` user through `docker exec` into the local database
 container.
@@ -204,7 +212,9 @@ container.
 |---|---|---|
 | pgTAP | `npm run test:db` | Grants, RLS, constraints, guard triggers, in SQL |
 | Integration | `npm run test:integration` | Anonymous, employee and manager access over PostgREST; review create, edit, validation, duplicate and immutability rules; Auth behaviour; seed matches `src/test/fixtures`; forged `user_metadata.role` grants nothing |
-| End-to-end | `npm run test:e2e` | Real sign-in and sign-out, route isolation (signed out, employee, other employee, manager, login without employee record), the review lifecycle, two managers at once, and forged Server Action requests |
+| End-to-end | `npm run test:e2e` | Real sign-in and sign-out, route isolation (signed out, employee, other employee, manager, login without employee record), the review lifecycle, two managers at once, forged Server Action requests, and the insight panels (no function needed) |
+| Edge Function runtime (local only) | `npm run test:functions` | The real function in the edge runtime with a mocked OpenAI (needs `npm run functions:serve`) |
+| AI browser suite (local only) | `npm run test:e2e:ai` | The whole AI feature in a real browser (needs the function served and a build) |
 | Type drift | `npm run check:db-types` | `src/types/database.ts` matches the migrations. It generates into memory, validates, and compares. It never writes the committed file. Indentation and line breaks do not count: the CLI formats its output only when a formatter is available, so the same schema can come out laid out differently. Every character of every name and string still counts. |
 
 `npm run db:types` regenerates the types the same careful way: the output is

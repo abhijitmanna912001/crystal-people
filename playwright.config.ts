@@ -62,7 +62,7 @@ const serverEnv: Record<string, string> = {
 
 // Specs that write data or create temporary logins. They run one at a time,
 // after every read-only spec.
-const MUTATING = /(review-lifecycle|employee-dashboard-states)\.spec\.ts/;
+const MUTATING = /(review-lifecycle|employee-dashboard-states|employee-insights|manager-generation)\.spec\.ts/;
 
 const startServer = `npx next start --port ${PORT}`;
 

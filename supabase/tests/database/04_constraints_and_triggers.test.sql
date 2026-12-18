@@ -285,8 +285,13 @@ reset role;
 -- The triggers are attached
 -- ---------------------------------------------------------------------------
 select triggers_are('public', 'performance_reviews',
-  array['performance_reviews_guard_insert', 'performance_reviews_guard_update', 'performance_reviews_set_updated_at'],
-  'performance_reviews has exactly the three expected triggers');
+  array[
+    'performance_reviews_guard_insert',
+    'performance_reviews_guard_update',
+    'performance_reviews_mark_insights_stale',
+    'performance_reviews_set_updated_at'
+  ],
+  'performance_reviews has exactly the four expected triggers');
 select triggers_are('public', 'review_settings',
   array['review_settings_block_delete', 'review_settings_block_truncate'],
   'review_settings has exactly the two removal-blocking triggers');

@@ -123,8 +123,15 @@ select is(
   (select array_agg(p.proname::text order by p.proname) from pg_proc p
    where p.pronamespace = 'private'::regnamespace
      and has_function_privilege('authenticated', p.oid, 'EXECUTE')),
-  array['current_employee_id', 'is_manager'],
-  'authenticated can execute only the two read-only helpers (not the trigger functions)');
+  array[
+    'current_employee_id',
+    'hash_review_source',
+    'insight_evidence_preserved',
+    'is_manager',
+    'review_source_canonical',
+    'review_source_hash'
+  ],
+  'authenticated can execute only the read-only helpers and the functions the insight policies, snapshot and guards call (not any trigger function)');
 select ok(
   not exists (
     select 1

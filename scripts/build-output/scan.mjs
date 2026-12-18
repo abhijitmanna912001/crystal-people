@@ -53,6 +53,27 @@ export const RULES = [
     pattern: /service_role/,
   },
   {
+    id: "openai-key",
+    label: "an OpenAI API key (it lives only in Edge Function secrets)",
+    // `\b` so ordinary words ending in "sk" ("task-", "risk-") are not mistaken for a key.
+    pattern: /\bsk-(?:(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})/,
+  },
+  {
+    id: "provider-setting",
+    label: "the name of an OpenAI setting (OPENAI_* exists only in Edge Function secrets)",
+    pattern: /OPENAI_(?:API_KEY|MODEL|BASE_URL)/,
+  },
+  {
+    id: "service-only-function",
+    label: "the name of a database function only the Edge Function may call (it holds the service role)",
+    pattern: /start_ai_generation|create_ai_insight_draft/,
+  },
+  {
+    id: "hidden-insight-column",
+    label: "the name of an insight column nobody may read through the API (who approved it, or its source hash)",
+    pattern: /approved_by|source_review_hash/,
+  },
+  {
     id: "demo-password",
     label: "the local demo password",
     pattern: /crystal-demo-2026/,

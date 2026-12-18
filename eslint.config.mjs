@@ -16,6 +16,7 @@ const eslintConfig = defineConfig([
     // JavaScript after a failed run). Generated, git-ignored, never ours to lint.
     "playwright-report/**",
     "test-results/**",
+    "test-results-ai/**",
   ]),
   // Application code must never import test support: the synthetic fixtures
   // (src/test/fixtures) would be bundled into the build and shown to users.

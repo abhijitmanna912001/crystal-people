@@ -23,7 +23,9 @@ export default defineConfig({
     environment: "jsdom",
     // Runs before every test file (matchers and automatic cleanup).
     setupFiles: ["./vitest.setup.ts"],
-    // Only look inside src/. Keeps .next/ and node_modules/ out of discovery.
-    include: ["src/**/*.{test,spec}.{ts,tsx}"],
+    // Only look inside src/ and the Edge Function shared modules. Keeps .next/
+    // and node_modules/ out of discovery. The shared modules (pure TypeScript,
+    // no Deno or browser APIs) are tested here, in Node, with mocked OpenAI.
+    include: ["src/**/*.{test,spec}.{ts,tsx}", "supabase/functions/**/*.test.ts"],
   },
 });
