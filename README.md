@@ -113,8 +113,9 @@ It runs these steps in order, and stops at the first failure:
 **Not in CI, on purpose:** `npm run test:functions` and `npm run test:e2e:ai`. They
 need the Edge Function runtime, a served function and a local OpenAI mock, which
 the workflow does not start. They are run locally; see [docs/testing.md](docs/testing.md)
-for the full table of suites. The workflow has not been run on GitHub from this
-repository (there is no remote); each of its commands has been run locally.
+for the full table of suites. The latest verified run (pull request #1, commit
+`af38593`) succeeded on GitHub (details in [docs/testing.md](docs/testing.md)). It exercised only
+the local Supabase stack and mocks, not a hosted project, OpenAI or Vercel.
 
 **Inspecting a failed run:** open the repository's **Actions** tab, choose the
 run, and open the failing step to read its log. If the end-to-end step failed,

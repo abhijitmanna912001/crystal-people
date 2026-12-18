@@ -45,8 +45,10 @@ with explicit approval:
    key lets `getClaims()` verify locally; see [supabase.md](supabase.md#authentication-and-jwts)).
 3. **API exposure.** Confirm the `private` schema is **not** in the exposed schemas, and
    that new tables are not exposed automatically.
-4. **Create the real users and `employees` rows.** Roles come from `employees.role`, never
-   from the user's metadata. A user with no row has no access.
+4. **Create the users and `employees` rows.** Roles come from `employees.role`, never
+   from the user's metadata. A user with no row has no access. For the synthetic demo
+   project, the Auth users are created in the Dashboard and the rows come from
+   `supabase/hosted/seed-demo.sql` (see [Hosted demo data](#hosted-demo-data)).
 5. **Verify RLS on the hosted project with read-only queries before anyone signs in**: as an
    employee token, `ai_insights`, `ai_insight_generations` and another employee's reviews
    return nothing; selecting `created_by`, `approved_by`, `generation_id` or
@@ -60,6 +62,99 @@ with explicit approval:
    on the page) if they do not. **Not verified here.**
 8. **Run one generation on synthetic data first**, and read the Edge Function's logs for the
    fixed fields only.
+
+## Hosted demo data
+
+**Not run yet: the hosted seed has not been executed against any hosted project.** Passing local and CI tests do not change that; they use only a local scratch database. `supabase/hosted/seed-demo.sql` initializes the disposable synthetic
+demo project (`crystal-people-demo`, ref `mwttntymcrrfbktgjglb`) after the migrations are
+applied. It is separate from the local seed: `supabase/seed.sql` still creates Auth users
+with a public password, is still local-only, and is not changed by this. `supabase db
+reset` and `supabase db push` never run the hosted file.
+
+**What it writes**, in one transaction: the `review_settings` row (January to December
+2026), Marcus Hale (manager), 20 employees and the same 164 reviews as the local baseline.
+It links `employees.auth_user_id` to the Auth users by looking up their email addresses
+(`marcus.hale@example.com`, `amara.okafor@example.com`, `bastian.lindqvist@example.com`).
+It never writes to `auth.users` or `auth.identities`, never updates or deletes a row, and
+creates no insights or generation runs.
+
+### Prerequisites
+
+1. The 12 migrations are applied with `supabase db push` (the script checks that all 12
+   versions are recorded in `supabase_migrations.schema_migrations`).
+2. The three Auth users exist in the Dashboard (**Authentication → Users**, created by the
+   owner, with sign-ups still off), with exactly these email addresses, **email-confirmed**
+   (create them with "Auto Confirm User" ticked, or confirm them), and the passwords set by
+   the owner. Passwords never go in the repository.
+3. `psql` 10 or later (the script uses `\if`). It does **not** run in the Dashboard SQL
+   editor: that editor has no psql variables or meta-commands, so the script is not valid
+   there and nothing would be checked.
+4. A connection to the project as the `postgres` role. Use the **direct** connection
+   (`db.mwttntymcrrfbktgjglb.supabase.co`, IPv6) or the **session pooler** (port 5432,
+   user `postgres.mwttntymcrrfbktgjglb`). Let `psql` prompt for the password.
+
+### Running it (owner, manual, after review)
+
+```bash
+psql "<connection string from Dashboard → Connect, without the password>" \
+  -v expected_project_ref=mwttntymcrrfbktgjglb \
+  -f supabase/hosted/seed-demo.sql
+```
+
+Read the project ref in the Dashboard URL and compare it with the one above before
+running. On success the last line is `seed-demo: inserted 1 review_settings row, 21
+employees, 164 reviews, 3 Auth links. Verified.`
+
+### What stops it (nothing is written in any of these cases)
+
+| Check | Refuses when |
+|---|---|
+| Operator guard | `-v expected_project_ref` is missing (non-zero exit) or is not `mwttntymcrrfbktgjglb` |
+| Connection identity | psql's `HOST` is not `db.<ref>.supabase.co` **and** its `USER` is not `postgres.<ref>` |
+| Privileges | the session user is not `postgres` or `supabase_admin` (the review insert guard needs one of them) |
+| Schema | any of the 12 migration versions is not recorded, or an application table is missing |
+| Auth users | any of the three is missing, appears twice, is unconfirmed, deleted or banned |
+| Existing data | `employees`, `performance_reviews`, `review_settings`, `ai_insights` or `ai_insight_generations` holds anything other than **exactly** this dataset |
+| Result | after inserting, the stored rows are not equal to the dataset (1 settings row, 21 employees, 164 reviews, 3 links) |
+
+Running it twice is safe: on a database that already holds exactly this dataset it changes
+nothing and says so. Once the demo is used (a manager adds a review, an insight is
+generated) the script refuses, by design. It never repairs or overwrites a changed database.
+
+### The project identity check has a limit
+
+SQL inside the hosted database can not learn which Supabase project it belongs to, and
+`session_user` is `postgres` in every project. The script therefore checks the address
+the **client** connected to, which psql reports in its `HOST` and `USER` variables, plus
+the typed `expected_project_ref`. That stops a wrong or mistyped target. It can not stop a
+person who deliberately spoofs the host name, and it is only as reliable as the connection
+string used. The final check is the owner comparing the Dashboard URL with the ref.
+
+### Validation after running (read-only)
+
+```sql
+select (select count(*) from public.employees) as employees,        -- 21
+       (select count(*) from public.performance_reviews) as reviews, -- 164
+       (select count(*) from public.review_settings) as settings,    -- 1
+       (select count(*) from public.employees where auth_user_id is not null) as linked; -- 3
+select e.email, e.role, u.email_confirmed_at is not null as confirmed
+from public.employees e join auth.users u on u.id = e.auth_user_id order by e.email;
+```
+
+Then continue with step 5 above (RLS checks with real tokens) before anyone signs in.
+
+### Local tests for the script
+
+`tests/integration/hosted-seed.test.ts` (part of `npm run test:integration`) runs the
+real, unmodified script against a throwaway database inside the **local** Supabase Postgres
+container, with the local schema and migration versions. It connects only to `127.0.0.1`
+(the host name the script checks is just a label there) and never to a hosted project. It
+covers: the counts, the settings row, the Auth-to-employee mapping with random ids,
+equality with the local seed's data, rollback after a mid-run failure and after a
+verification failure, a repeat run, a mismatched host, ref and missing ref, a missing,
+unconfirmed, deleted or banned Auth user, a missing migration, and every kind of
+unexpected existing data. Not covered: a real hosted connection, the Dashboard's Auth
+user creation, and the pooler's own behaviour.
 
 ## Vercel
 

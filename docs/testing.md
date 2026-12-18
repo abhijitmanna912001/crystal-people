@@ -19,6 +19,7 @@ nowhere in what the browser or the logs receive.)
 | pgTAP | `npm run test:db` | Local Supabase | **Yes** | Grants, RLS, constraints, guard triggers, hashing, staleness, approval, cost limits, in SQL |
 | Database types | `npm run check:db-types` | Local Supabase | **Yes** | `src/types/database.ts` matches the migrations |
 | Integration | `npm run test:integration` | Local Supabase, Docker | **Yes** | Access over PostgREST for anonymous, employee and manager; the insight flow; evidence parity (TypeScript against SQL, 20 cases); **two-connection concurrency tests** (an approval racing a review edit, concurrent approvals, concurrent generation, the daily cap); API-level races |
+| Hosted seed script (part of Integration) | `tests/integration/hosted-seed.test.ts`, run by `npm run test:integration` | Local Supabase, Docker | **Yes** | The real, unmodified `supabase/hosted/seed-demo.sql` against a throwaway database inside the **local** Postgres container (38 tests): counts, Auth-to-employee links, rollback, repeat run, and every refusal path. **Local scratch database only. It does not connect to or modify the hosted Supabase project, and it is not a hosted deployment or a hosted seed run.** See [deployment.md](deployment.md#hosted-demo-data) |
 | Build | `npm run build` | Local Supabase public values | **Yes** | The production build compiles |
 | Build output | `npm run check:build-output` | A build | **Yes** | The build's browser files and prerendered pages hold no secret, key name, service-only function name, hidden column name, seeded email or review text |
 | Browser (existing) | `npm run test:e2e` (Playwright) | Local Supabase, a build | **Yes** | Sign-in, route isolation, the review lifecycle, the employee dashboard, the insight panels |
@@ -32,9 +33,17 @@ starts the stack with `edge-runtime` excluded to stay light. Adding them is poss
 or tried. Everything the Edge Function does that *can* be tested without the runtime
 (the handler, the REST adapter, configuration, every shared module) **is** in `npm test`.
 
-CI itself (`.github/workflows/ci.yml`) has **not been run on GitHub** from this
-repository: there is no remote. Its commands are the same ones listed here, and each was
-run locally in the same order.
+**Latest verified CI run.** GitHub Actions run
+[50282976346](https://github.com/abhijitmanna912001/crystal-people/actions/runs/50282976346)
+(workflow `.github/workflows/ci.yml`, event `pull_request`, PR #1, commit `af38593`)
+finished with **success** on 2026-12-18. It ran Vitest (2392 tests), the script tests
+(186), the integration suite (191 tests, including the 38 hosted-seed tests) and
+Playwright (218 tests). PR #1 was then squash-merged into `main` at `a968e89`; that
+merge's own push run was still in progress when this was written, so it is not
+recorded here. CI runs on GitHub's runners against a **local** Supabase stack and
+mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel, none of
+which has been tested or deployed. `npm run test:functions` and `npm run test:e2e:ai`
+are not part of CI and have been run only locally.
 
 ## Running everything locally
 
