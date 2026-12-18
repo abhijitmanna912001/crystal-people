@@ -36,7 +36,7 @@ jobs:
         with:
           node-version: 24
           # Without this, a cached older 24.x could be chosen, and the project
-          # requires 24.15.0 or later (see "engines" in package.json).
+          # requires 24.15.0 or later, below 25 (see "engines" in package.json).
           check-latest: true
           # Caches npm's download cache, keyed on package-lock.json.
           # Explicit, because setup-node only enables it automatically when
@@ -44,23 +44,7 @@ jobs:
           cache: npm
 
       - name: Verify the Node.js version meets package.json "engines"
-        run: |
-          node -e '
-            const minimum = require("./package.json").engines.node.replace(/^>=/, "");
-            if (!/^\d+\.\d+\.\d+$/.test(minimum)) {
-              console.error(`Cannot read a minimum version from engines.node: ${minimum}`);
-              process.exit(1);
-            }
-            const parts = (version) => version.split(".").map(Number);
-            const [current, required] = [parts(process.versions.node), parts(minimum)];
-            const index = current.findIndex((part, i) => part !== required[i]);
-            if (index !== -1 && current[index] < required[index]) {
-              console.error(`Node ${process.versions.node} is older than the required ${minimum}`);
-              process.exit(1);
-            }
-            console.log(`Node ${process.versions.node} satisfies >=${minimum}`);
-          '
-
+        run: node scripts/check-node-version.mjs
       - name: Install dependencies
         run: npm ci
 
