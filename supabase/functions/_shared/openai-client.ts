@@ -12,8 +12,20 @@
 //
 // Retries (transport level only): timeouts, network errors, HTTP 408, 429 (not
 // "insufficient_quota") and 5xx are retried with exponential backoff and jitter,
-// honouring Retry-After, up to `maxRetries` retries and never past `deadlineMs`.
-// 400/401/403/404/422 and the rest are never retried.
+// honouring Retry-After, up to `maxRetries` retries. 400/401/403/404/422 and the
+// rest are never retried.
+//
+// ONE ABSOLUTE DEADLINE. `deadlineAt` is a point in time (in the units of `now()`),
+// fixed by the caller before the first request. Every attempt, every backoff
+// wait and the caller's repair request share it, and nothing here ever moves it.
+//   * Before each attempt the time left is read. If it is less than the shortest
+//     attempt worth starting (`minAttemptMs`), no request is sent.
+//   * A retry is only chosen if, after its backoff wait, an attempt still fits.
+//   * Each attempt is aborted at the earlier of its own timeout and the deadline.
+//     The wait for the reply is also raced against that abort, so a `fetch` that
+//     ignores its signal still can not hold the call past the deadline.
+//   * An attempt cut short by the deadline is `deadline_exceeded` (never retried);
+//     one cut short by its own timeout is `request_timeout` (retried if time allows).
 
 import { failure, failureForHttpStatus, type GenerationFailure } from "./errors.ts";
 import { RESPONSES_PATH, type ResponsesRequestBody } from "./openai-request.ts";
@@ -35,11 +47,20 @@ export type ClientOptions = {
   /** From resolveOpenAiBaseUrl. */
   baseUrl: string;
   fetchFn: FetchLike;
-  /** Per attempt. */
+  /** Per attempt. An attempt is also cut short by the deadline, whichever comes first. */
   timeoutMs: number;
   maxRetries: number;
-  /** Total time allowed for all attempts and waits. */
-  deadlineMs: number;
+  /**
+   * The absolute moment, in the units of `now()`, by which all provider work must
+   * be over. Set ONCE, before the first request, and shared by every attempt,
+   * retry wait and repair request. It is never reset or extended.
+   */
+  deadlineAt: number;
+  /**
+   * The shortest attempt worth starting. With less time left, no request is sent.
+   * Default: the smaller of `timeoutMs` and MIN_ATTEMPT_MS.
+   */
+  minAttemptMs?: number;
   sleep: (ms: number) => Promise<void>;
   /** 0 <= x < 1. */
   random: () => number;
@@ -50,6 +71,8 @@ export type CallResult =
   | { ok: true; json: unknown; attempts: number }
   | { ok: false; failure: GenerationFailure; attempts: number };
 
+/** A model call needs at least this long to be worth starting. A shorter slice of budget is not used. */
+export const MIN_ATTEMPT_MS = 10_000;
 const MAX_BODY_CHARS = 1_000_000;
 const BASE_BACKOFF_MS = 500;
 const MAX_BACKOFF_MS = 8000;
@@ -95,22 +118,46 @@ function isRetryableFailedBody(json: unknown): boolean {
   return code === "server_error" || code === "rate_limit_exceeded";
 }
 
+/** Time left before the shared deadline. Zero or negative once it has passed. */
+export function remainingMs(options: Pick<ClientOptions, "deadlineAt" | "now">): number {
+  return options.deadlineAt - options.now();
+}
+
+function shortestAttemptMs(options: Pick<ClientOptions, "timeoutMs" | "minAttemptMs">): number {
+  return options.minAttemptMs ?? Math.min(options.timeoutMs, MIN_ATTEMPT_MS);
+}
+
+/** True if a request started `afterMs` from now would still have a worthwhile slice of the budget. */
+export function hasTimeForAttempt(options: ClientOptions, afterMs = 0): boolean {
+  return remainingMs(options) - afterMs >= shortestAttemptMs(options);
+}
+
 type Attempt =
   | { kind: "ok"; json: unknown }
   | { kind: "failed"; failure: GenerationFailure; retryAfter: string | null };
 
-async function attemptOnce(options: ClientOptions, body: string): Promise<Attempt> {
+async function attemptOnce(options: ClientOptions, body: string, budgetMs: number): Promise<Attempt> {
+  // The attempt ends at its own timeout or at the deadline, whichever is first.
+  const limitedByDeadline = budgetMs <= options.timeoutMs;
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), options.timeoutMs);
+  const timer = setTimeout(() => controller.abort(), Math.max(0, Math.min(options.timeoutMs, budgetMs)));
+  // Settles (by rejecting) the moment the attempt is aborted, even if `fetch`
+  // does not react to its signal. Raced against the exchange below.
+  const aborted = new Promise<never>((_, reject) => {
+    controller.signal.addEventListener("abort", () => reject(new Error("aborted")), { once: true });
+  });
   try {
-    const response = await options.fetchFn(`${options.baseUrl}${RESPONSES_PATH}`, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
-      body,
-      signal: controller.signal,
-    });
-    const retryAfter = response.headers.get("retry-after");
-    const text = await response.text();
+    const exchange = (async () => {
+      const response = await options.fetchFn(`${options.baseUrl}${RESPONSES_PATH}`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${options.apiKey}`, "Content-Type": "application/json" },
+        body,
+        signal: controller.signal,
+      });
+      const retryAfter = response.headers.get("retry-after");
+      return { response, retryAfter, text: await response.text() };
+    })();
+    const { response, retryAfter, text } = await Promise.race([exchange, aborted]);
 
     if (response.status < 200 || response.status > 299) {
       return {
@@ -133,13 +180,11 @@ async function attemptOnce(options: ClientOptions, body: string): Promise<Attemp
     }
     return { kind: "ok", json };
   } catch {
-    // An abort is our timeout. Anything else is a network-level failure. The
-    // thrown error is dropped on purpose: it may name the URL or carry headers.
-    return {
-      kind: "failed",
-      failure: failure(controller.signal.aborted ? "request_timeout" : "network_error"),
-      retryAfter: null,
-    };
+    // An abort is our timeout or the deadline. Anything else is a network-level
+    // failure. The thrown error is dropped on purpose: it may name the URL or
+    // carry headers.
+    const code = controller.signal.aborted ? (limitedByDeadline ? "deadline_exceeded" : "request_timeout") : "network_error";
+    return { kind: "failed", failure: failure(code), retryAfter: null };
   } finally {
     clearTimeout(timer);
   }
@@ -152,21 +197,30 @@ export async function callResponsesApi(options: ClientOptions, request: Response
   }
 
   const body = JSON.stringify(request);
-  const started = options.now();
   let attempts = 0;
+  let last: GenerationFailure | null = null;
 
   for (;;) {
+    // Never start work that does not fit in what is left of the shared deadline.
+    // On a first attempt that is a timeout; on a retry the earlier failure is
+    // the better explanation, so it is the one reported.
+    const remaining = remainingMs(options);
+    if (remaining < shortestAttemptMs(options)) {
+      return { ok: false, failure: last ?? failure("deadline_exceeded"), attempts };
+    }
+
     attempts += 1;
-    const result = await attemptOnce(options, body);
+    const result = await attemptOnce(options, body, remaining);
     if (result.kind === "ok") return { ok: true, json: result.json, attempts };
+    last = result.failure;
 
     const retriesUsed = attempts - 1;
     if (!result.failure.retryable || retriesUsed >= options.maxRetries) {
       return { ok: false, failure: result.failure, attempts };
     }
     const wait = backoffMs(retriesUsed, result.retryAfter, options.random);
-    // Never start a wait the deadline can not afford, with room left for the attempt.
-    if (options.now() - started + wait + options.timeoutMs > options.deadlineMs) {
+    // Only wait if an attempt still fits afterwards.
+    if (!hasTimeForAttempt(options, wait)) {
       return { ok: false, failure: result.failure, attempts };
     }
     await options.sleep(wait);

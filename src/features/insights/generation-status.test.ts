@@ -131,6 +131,7 @@ describe("failureText", () => {
     ["invalid_json", "The AI's answer did not pass the automatic checks."],
     ["http_429", "The AI service was not available."],
     ["request_timeout", "The AI service was not available."],
+    ["deadline_exceeded", "It took too long to finish, so nothing was saved."],
     ["source_changed", "A review changed while it was being generated, so nothing was saved."],
     ["run_abandoned", "It did not finish within 3 minutes and was stopped."],
     ["http_401", "AI insights are not set up correctly. Ask your administrator."],

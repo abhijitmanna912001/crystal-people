@@ -13,13 +13,16 @@ import {
 import {
   COOLDOWN_SECONDS,
   DAILY_CAP,
+  GENERATION_DEADLINE_MS,
   handleRequest,
   MAX_BODY_BYTES,
   STALE_RUN_SECONDS,
   type LogEvent,
 } from "./handler.ts";
 import { API_ERROR_CODES, parseGenerateReply } from "../_shared/generate-contract.ts";
-import { contentFor, IDS, makeHarness, post, read, SERVICE_KEY, T0, TOKEN, type World } from "./testing/harness.ts";
+import { CLEANUP_RESERVE_MS, REST_REQUEST_TIMEOUT_MS } from "../_shared/generation-limits.ts";
+import { RestError } from "./supabase-rest.ts";
+import { contentFor, IDS, makeHarness, post, read, SERVICE_KEY, T0, TOKEN, type Harness, type World } from "./testing/harness.ts";
 
 async function run(world: Partial<World> = {}, request: Request = post()) {
   const harness = makeHarness(world);
@@ -521,6 +524,422 @@ describe("model and provider failures", () => {
   it("never sends the refusal text or any model output to the caller", async () => {
     const r = await run({ openai: [okStep(refusalBody())] });
     expect(JSON.stringify(r.body)).not.toContain("cannot assist");
+  });
+});
+
+describe("the time budget: one deadline for the whole request", () => {
+  /** A world where each provider call spends `spend[i]` ms of fake time, and starts are recorded relative to T0. */
+  function timedWorld(world: Partial<World>, spend: number[]) {
+    const h = makeHarness(world);
+    const starts: number[] = [];
+    const inner = h.deps.fetchFn;
+    h.deps.fetchFn = (url, init) => {
+      starts.push(h.clock.t - T0);
+      h.clock.t += spend[Math.min(starts.length - 1, spend.length - 1)];
+      return inner(url, init);
+    };
+    return { h, starts };
+  }
+  const bad = () => contentFor((c) => (c.summary = "The employee scored 4/5."));
+
+  it("is 80 seconds from the start of the request", () => {
+    expect(GENERATION_DEADLINE_MS).toBe(80_000);
+  });
+
+  it("counts time spent before the model: if the reads used the budget, no run is created and no model call is made", async () => {
+    const h = makeHarness();
+    const authenticate = h.deps.authenticate;
+    h.deps.authenticate = async (token) => {
+      h.clock.t += GENERATION_DEADLINE_MS - 5_000; // 5 s left: too little for a run start and a model call
+      return authenticate(token);
+    };
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(503);
+    expect(await read(response)).toEqual({ error: "upstream_unavailable", requestId: "req-1" });
+    // Nothing was started, so nothing needs cleaning up and no cooldown or daily-cap slot is used.
+    expect(h.startedRuns).toEqual([]);
+    expect(h.calls).not.toContain("startRun");
+    expect(h.failedRuns).toEqual([]);
+    expect(h.openaiCalls).toHaveLength(0);
+    expect(h.world.running).toBe(false);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]).toMatchObject({ httpStatus: 503, errorCode: "deadline_exceeded" });
+    expect(h.logs[0].generationId).toBeUndefined();
+  });
+
+  it("starts a run when there is just enough time for a model call afterwards, and not when there is one millisecond less", async () => {
+    const need = REST_REQUEST_TIMEOUT_MS + 10_000; // the run start itself may take 10 s, then a 10 s model slice
+    for (const [left, expected] of [[need, 201], [need - 1, 503]] as const) {
+      const h = makeHarness();
+      const authenticate = h.deps.authenticate;
+      h.deps.authenticate = async (token) => {
+        h.clock.t += GENERATION_DEADLINE_MS - left;
+        return authenticate(token);
+      };
+      expect((await handleRequest(post(), h.deps)).status, `${left} ms left`).toBe(expected);
+      expect(h.startedRuns).toHaveLength(expected === 201 ? 1 : 0);
+    }
+  });
+
+  it("an initial request that uses most of the budget gets no retry, and the run ends failed, not running", async () => {
+    const { h, starts } = timedWorld({ openai: [{ status: 503, json: {} }, okStep(contentBody(validContent()))] }, [71_000]);
+    const response = await handleRequest(post(), h.deps);
+    expect(starts).toEqual([0]);
+    expect(response.status).toBe(503);
+    expect(h.failedRuns).toHaveLength(1);
+    expect(h.failedRuns[0].details).toMatchObject({ providerRequests: 1 });
+    expect(h.world.running).toBe(false);
+    expect(h.drafts).toEqual([]);
+  });
+
+  it("retries share the deadline: no provider request starts in the last 10 seconds, and the answer comes in time", async () => {
+    const { h, starts } = timedWorld({ openai: [{ status: 503, json: {} }] }, [30_000]);
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(503);
+    for (const start of starts) expect(start).toBeLessThanOrEqual(GENERATION_DEADLINE_MS - 10_000);
+    // Even though a retry may run into the deadline, the handler is not still working long after it.
+    expect(h.clock.t - T0).toBeLessThan(GENERATION_DEADLINE_MS + 30_000);
+    expect(h.failedRuns).toHaveLength(1);
+    expect(h.world.running).toBe(false);
+  });
+
+  it("skips the repair when too little time remains: 503, run failed with deadline_exceeded, nothing saved, usage kept", async () => {
+    const { h, starts } = timedWorld({ openai: [okStep(contentBody(bad())), okStep(contentBody(validContent()))] }, [75_000]);
+    const response = await handleRequest(post(), h.deps);
+    const body = await read(response);
+    expect(starts).toEqual([0]);
+    expect(response.status).toBe(503);
+    expect(body).toEqual({ error: "upstream_unavailable", requestId: "req-1" });
+    expect(h.failedRuns).toHaveLength(1);
+    expect(h.failedRuns[0].details).toMatchObject({ errorCode: "deadline_exceeded", inputTokens: 900, outputTokens: 700, providerRequests: 1 });
+    expect(h.calls).not.toContain("createDraft");
+    expect(h.calls).not.toContain("recordProviderRequests");
+    expect(h.world.running).toBe(false);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]).toMatchObject({ outcome: "upstream_unavailable", httpStatus: 503, errorCode: "deadline_exceeded", providerRequests: 1, repaired: false });
+  });
+
+  it("still repairs and saves when there is time (the normal path is unchanged)", async () => {
+    const { h, starts } = timedWorld({ openai: [okStep(contentBody(bad())), okStep(contentBody(validContent()))] }, [20_000, 20_000]);
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(201);
+    expect(starts).toEqual([0, 20_000]);
+    expect(h.drafts).toHaveLength(1);
+    expect(h.failedRuns).toEqual([]);
+  });
+
+  it("a timeout answer carries only a code and the request id, and the log only approved fields", async () => {
+    const { h } = timedWorld({ openai: [okStep(contentBody(bad()))] }, [75_000]);
+    const response = await handleRequest(post(), h.deps);
+    const text = JSON.stringify([await read(response), h.logs]);
+    for (const leak of [FAKE_API_KEY, "scored 4/5", "Bearer", TOKEN]) expect(text).not.toContain(leak);
+  });
+
+  it("if marking the timed-out run failed also throws, it still answers safely and tries once more", async () => {
+    const { h } = timedWorld({ openai: [okStep(contentBody(bad()))], failRunThrows: true }, [75_000]);
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(500);
+    expect(await read(response)).toEqual({ error: "internal_error", requestId: "req-1" });
+    expect(h.failedRuns.map((f) => f.details.errorCode)).toEqual(["deadline_exceeded", "internal_error"]);
+  });
+
+  it("a timed-out run does not block the next request once it is marked failed (only the cooldown applies)", async () => {
+    const { h } = timedWorld({ openai: [okStep(contentBody(bad()))] }, [75_000]);
+    await handleRequest(post(), h.deps);
+    expect(h.world.running).toBe(false);
+    h.world.startRun = { cooldown: 42 };
+    const again = await handleRequest(post(), h.deps);
+    expect(again.status).toBe(429);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The longest a request can take, counted call by call. Every database or auth
+// call is a separate sequential round trip that may take REST_REQUEST_TIMEOUT_MS
+// and then fail (the real adapter turns a timeout into an error or `ok: false`).
+// The OpenAI side is simulated by a fetch that spends fake time.
+// ---------------------------------------------------------------------------
+type Port = "authenticate" | "getCaller" | "getEmployee" | "getSnapshot" | "findReusableInsight" | "startRun" | "recordProviderRequests" | "createDraft" | "failRun";
+type PortBehaviour = Partial<Record<Port, { ms?: number; fails?: boolean }>>;
+
+/** Wraps every port: logs when it was called (ms after T0), spends `ms` of fake time, and optionally fails like a timeout. */
+function instrument(h: Harness, behaviour: PortBehaviour) {
+  const log: Array<{ port: Port; at: number }> = [];
+  const wrap = <A extends unknown[], R>(port: Port, fn: (...args: A) => Promise<R>) =>
+    async (...args: A): Promise<R> => {
+      log.push({ port, at: h.clock.t - T0 });
+      const b = behaviour[port] ?? {};
+      const result = b.fails ? undefined : await fn(...args);
+      h.clock.t += b.ms ?? 0;
+      if (b.fails) {
+        if (port === "createDraft") return { ok: false, sqlState: "timeout" } as R;
+        throw new Error("rest request failed");
+      }
+      return result as R;
+    };
+  const deps = h.deps;
+  deps.authenticate = wrap("authenticate", deps.authenticate);
+  const forUser = deps.forUser;
+  deps.forUser = (token) => {
+    const u = forUser(token);
+    return {
+      getCaller: wrap("getCaller", u.getCaller),
+      getEmployee: wrap("getEmployee", u.getEmployee),
+      getSnapshot: wrap("getSnapshot", u.getSnapshot),
+      findReusableInsight: wrap("findReusableInsight", u.findReusableInsight),
+    };
+  };
+  deps.admin.startRun = wrap("startRun", deps.admin.startRun);
+  deps.admin.recordProviderRequests = wrap("recordProviderRequests", deps.admin.recordProviderRequests);
+  deps.admin.createDraft = wrap("createDraft", deps.admin.createDraft);
+  deps.admin.failRun = wrap("failRun", deps.admin.failRun);
+  return log;
+}
+
+/**
+ * OpenAI calls: each takes `spend[i]` ms of fake time (the last repeats), measured from T0 in `starts`.
+ * Like the real client, a call is aborted at the shared deadline: it never runs past it.
+ */
+function slowProvider(h: Harness, spend: number[]) {
+  const starts: number[] = [];
+  const inner = h.deps.fetchFn;
+  h.deps.fetchFn = (url, init) => {
+    starts.push(h.clock.t - T0);
+    const wanted = spend[Math.min(starts.length - 1, spend.length - 1)];
+    const latest = T0 + GENERATION_DEADLINE_MS;
+    if (h.clock.t + wanted > latest) {
+      h.clock.t = latest;
+      return Promise.reject(new Error("aborted at the deadline"));
+    }
+    h.clock.t += wanted;
+    return inner(url, init);
+  };
+  return starts;
+}
+
+describe("worst-case timing, call by call", () => {
+  const RESPONSE_BY = GENERATION_DEADLINE_MS + CLEANUP_RESERVE_MS;
+  const TIMES_OUT = { ms: REST_REQUEST_TIMEOUT_MS, fails: true } as const;
+  const AFTER_PROVIDER: PortBehaviour = { recordProviderRequests: TIMES_OUT, createDraft: TIMES_OUT, failRun: TIMES_OUT };
+  const bad = () => contentFor((c) => (c.summary = "The employee scored 4/5."));
+  const elapsed = (h: Harness) => h.clock.t - T0;
+  const names = (log: Array<{ port: Port }>) => log.map((entry) => entry.port);
+
+  it("a successful generation makes 8 sequential calls: 6 before the model, 2 after", async () => {
+    const h = makeHarness();
+    const log = instrument(h, {});
+    expect((await handleRequest(post(), h.deps)).status).toBe(201);
+    expect(names(log)).toEqual(["authenticate", "getCaller", "getEmployee", "getSnapshot", "findReusableInsight", "startRun", "recordProviderRequests", "createDraft"]);
+  });
+
+  it("every call before the model taking its full 10 s still leaves the model its slice, and the request ends in time", async () => {
+    const slow = { ms: REST_REQUEST_TIMEOUT_MS - 1 };
+    const h = makeHarness();
+    const log = instrument(h, { authenticate: slow, getCaller: slow, getEmployee: slow, getSnapshot: slow, findReusableInsight: slow, startRun: slow });
+    const starts = slowProvider(h, [1000]);
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(201);
+    expect(starts).toHaveLength(1);
+    expect(starts[0]).toBe(6 * (REST_REQUEST_TIMEOUT_MS - 1));
+    expect(GENERATION_DEADLINE_MS - starts[0]).toBeGreaterThanOrEqual(2 * REST_REQUEST_TIMEOUT_MS);
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+    expect(log).toHaveLength(8);
+  });
+
+  it("an initial provider attempt that runs to the deadline, with every cleanup call timing out, answers within the limit", async () => {
+    const h = makeHarness({ openai: [{ status: 503, json: {} }] });
+    const log = instrument(h, AFTER_PROVIDER);
+    slowProvider(h, [GENERATION_DEADLINE_MS]);
+    const response = await handleRequest(post(), h.deps);
+    // Marking the run failed timed out too, so the caller gets the generic answer.
+    expect(response.status).toBe(500);
+    expect(names(log).filter((n) => n === "failRun").length).toBeGreaterThanOrEqual(1);
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("retry exhaustion with every cleanup call timing out answers within the limit", async () => {
+    const h = makeHarness({ openai: [{ status: 503, json: {} }] });
+    instrument(h, AFTER_PROVIDER);
+    const starts = slowProvider(h, [25_000]);
+    expect((await handleRequest(post(), h.deps)).status).toBe(500);
+    for (const start of starts) expect(start).toBeLessThanOrEqual(GENERATION_DEADLINE_MS - 10_000);
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("a repair that runs to the deadline, with every cleanup call timing out, answers within the limit", async () => {
+    const h = makeHarness({ openai: [okStep(contentBody(bad())), { status: 503, json: {} }] });
+    instrument(h, AFTER_PROVIDER);
+    const starts = slowProvider(h, [30_000, GENERATION_DEADLINE_MS]);
+    expect((await handleRequest(post(), h.deps)).status).toBe(500);
+    expect(starts[0]).toBe(0);
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("a good answer that arrives just before the deadline, then every database call timing out, answers within the limit", async () => {
+    const h = makeHarness();
+    const log = instrument(h, AFTER_PROVIDER);
+    slowProvider(h, [GENERATION_DEADLINE_MS - 1]);
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(500);
+    expect(await read(response)).toEqual({ error: "internal_error", requestId: "req-1" });
+    expect(names(log).slice(6)).toContain("createDraft");
+    expect(names(log).slice(6)).toContain("failRun");
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("a good answer early in the budget, then every database call timing out, answers within the limit", async () => {
+    const h = makeHarness();
+    const log = instrument(h, AFTER_PROVIDER);
+    slowProvider(h, [1000]);
+    expect((await handleRequest(post(), h.deps)).status).toBe(500);
+    expect(names(log).slice(6)[0]).toBe("recordProviderRequests");
+    expect(elapsed(h)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("a late good answer still saves, but the diagnostic request count is skipped so the reply stays on time", async () => {
+    const h = makeHarness();
+    const log = instrument(h, {});
+    slowProvider(h, [75_000]);
+    expect((await handleRequest(post(), h.deps)).status).toBe(201);
+    expect(names(log)).not.toContain("recordProviderRequests");
+    expect(names(log)).toContain("createDraft");
+  });
+
+  it("an early good answer records the request count as before", async () => {
+    const h = makeHarness();
+    const log = instrument(h, {});
+    slowProvider(h, [1000]);
+    expect((await handleRequest(post(), h.deps)).status).toBe(201);
+    expect(names(log).slice(-2)).toEqual(["recordProviderRequests", "createDraft"]);
+  });
+
+  it("a second attempt to mark the run failed is made when there is time, and held back when there is not", async () => {
+    const early = makeHarness();
+    const earlyLog = instrument(early, { createDraft: TIMES_OUT, failRun: TIMES_OUT });
+    slowProvider(early, [1000]);
+    await handleRequest(post(), early.deps);
+    expect(names(earlyLog).filter((n) => n === "failRun")).toHaveLength(2);
+
+    const late = makeHarness();
+    const lateLog = instrument(late, { createDraft: TIMES_OUT, failRun: TIMES_OUT });
+    slowProvider(late, [GENERATION_DEADLINE_MS - 1]);
+    await handleRequest(post(), late.deps);
+    expect(names(lateLog).filter((n) => n === "failRun")).toHaveLength(1);
+    expect(elapsed(late)).toBeLessThanOrEqual(RESPONSE_BY);
+  });
+
+  it("marking the run failed is always attempted, however late, and at most twice", async () => {
+    const h = makeHarness({ openai: [{ status: 503, json: {} }] });
+    const log = instrument(h, { failRun: { ms: 1000, fails: true } });
+    slowProvider(h, [GENERATION_DEADLINE_MS]);
+    await handleRequest(post(), h.deps);
+    const attempts = names(log).filter((n) => n === "failRun").length;
+    expect(attempts).toBeGreaterThanOrEqual(1);
+    expect(attempts).toBeLessThanOrEqual(2);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// start_ai_generation commits in PostgreSQL, but the HTTP reply never reaches the
+// function (the 10 s limit fires, or the connection drops). The database now holds a
+// `running` row that the function knows nothing about.
+//
+// How it is simulated: the harness's own startRun does exactly what the database
+// does (it records the run and sets `world.running`), and the wrapper then throws
+// the adapter's real timeout error instead of returning the answer. That is the
+// whole scenario at the handler's boundary, with no change to the harness.
+// What this can NOT show is the SQL itself: that a run older than STALE_RUN_SECONDS
+// is marked `run_abandoned` and replaced in one transaction is proved against the real
+// database by pgTAP 10, tests/integration/generation-controls.test.ts, the runtime
+// suite ("abandons a run that has been running far too long") and e2e-ai. Here the
+// recovery is represented by the harness's `recovered` flag, which is what
+// start_ai_generation reports when it has done that.
+// ---------------------------------------------------------------------------
+describe("a start_ai_generation reply that is lost after the run was committed", () => {
+  /** A harness whose first startRun commits the run and then loses the reply, as a timeout. */
+  function withLostStartReply() {
+    const h = makeHarness();
+    const commitAndLose = h.deps.admin.startRun;
+    let lost = true;
+    h.deps.admin.startRun = async (employeeId, requestedBy, limits) => {
+      const answer = await commitAndLose(employeeId, requestedBy, limits); // the database did its work...
+      if (lost) {
+        lost = false;
+        throw new RestError(0, "timeout"); // ...but the function never hears about it
+      }
+      return answer;
+    };
+    return h;
+  }
+
+  it("answers a safe 500, with no model call, no draft, no request count, and no attempt to fail a run it has no id for", async () => {
+    const h = withLostStartReply();
+    const response = await handleRequest(post(), h.deps);
+    expect(response.status).toBe(500);
+    expect(await read(response)).toEqual({ error: "internal_error", requestId: "req-1" });
+
+    // The database did start a run...
+    expect(h.startedRuns).toHaveLength(1);
+    expect(h.world.running).toBe(true);
+    // ...and nothing else happened.
+    expect(h.openaiCalls).toHaveLength(0);
+    expect(h.calls.filter((c) => c.startsWith("failRun"))).toEqual([]);
+    expect(h.failedRuns).toEqual([]);
+    expect(h.calls).not.toContain("createDraft");
+    expect(h.calls).not.toContain("recordProviderRequests");
+    expect(h.drafts).toEqual([]);
+    expect(h.calls.at(-1)).toBe("startRun");
+  });
+
+  it("logs one event with the error's class only: no run id, no query, no URL, no key and no token", async () => {
+    const h = withLostStartReply();
+    const response = await handleRequest(post(), h.deps);
+    const text = JSON.stringify([await read(response), h.logs]);
+    expect(h.logs).toHaveLength(1);
+    expect(h.logs[0]).toMatchObject({ outcome: "internal_error", httpStatus: 500, errorCode: "RestError" });
+    expect(h.logs[0].generationId).toBeUndefined();
+    for (const leak of [IDS.run, "start_ai_generation", "timeout", TOKEN, SERVICE_KEY, FAKE_API_KEY, "rest request failed"]) {
+      expect(text, leak).not.toContain(leak);
+    }
+  });
+
+  it("the next request, while the orphan run is still within the stale limit, is refused with 409 and calls no model", async () => {
+    const h = withLostStartReply();
+    await handleRequest(post(), h.deps);
+    const again = await handleRequest(post(), h.deps);
+    expect(again.status).toBe(409);
+    expect(await read(again)).toMatchObject({ error: "generation_in_progress" });
+    expect(h.openaiCalls).toHaveLength(0);
+    expect(h.drafts).toEqual([]);
+    expect(h.failedRuns).toEqual([]);
+  });
+
+  it("once the database has recovered the orphan (the harness's `recovered` flag), the next request makes exactly one model call and one draft", async () => {
+    const h = withLostStartReply();
+    await handleRequest(post(), h.deps);
+    // What start_ai_generation does for a run older than the stale limit: mark it failed, then start a new one.
+    h.world.running = false;
+    h.world.recovered = true;
+    const again = await handleRequest(post(), h.deps);
+    expect(again.status).toBe(201);
+    expect(h.openaiCalls).toHaveLength(1);
+    expect(h.drafts).toHaveLength(1);
+    expect(h.drafts[0].generationId).toBe(IDS.run);
+    expect(h.logs.at(-1)).toMatchObject({ outcome: "created", recoveredRun: true });
+    // The orphan is the database's to recover: the function never tried to fail it, so it can not have failed the NEW run by mistake.
+    expect(h.failedRuns).toEqual([]);
+  });
+
+  it("recovery does not repeat work: across all three requests the model was called once and one draft was saved", async () => {
+    const h = withLostStartReply();
+    await handleRequest(post(), h.deps); // lost reply
+    await handleRequest(post(), h.deps); // refused
+    h.world.running = false;
+    h.world.recovered = true;
+    await handleRequest(post(), h.deps); // recovers and generates
+    expect(h.openaiCalls).toHaveLength(1);
+    expect(h.drafts).toHaveLength(1);
+    expect(h.startedRuns).toHaveLength(3);
   });
 });
 

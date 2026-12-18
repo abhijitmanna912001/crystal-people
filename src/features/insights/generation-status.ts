@@ -60,6 +60,7 @@ const FAILURE_TEXT: Readonly<Record<string, string>> = {
   http_5xx: SERVICE_DOWN,
   request_timeout: SERVICE_DOWN,
   network_error: SERVICE_DOWN,
+  deadline_exceeded: "It took too long to finish, so nothing was saved.",
   quota_exceeded: SERVICE_DOWN,
   http_400: SERVICE_DOWN,
   http_404: SERVICE_DOWN,

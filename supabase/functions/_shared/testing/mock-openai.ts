@@ -139,7 +139,8 @@ export function testClient(
     fetchFn,
     timeoutMs: 1000,
     maxRetries: 2,
-    deadlineMs: 100_000,
+    // Absolute, on the fake clock that starts at 0.
+    deadlineAt: 100_000,
     sleep: (ms) => {
       sleeps.push(ms);
       clock.t += ms;

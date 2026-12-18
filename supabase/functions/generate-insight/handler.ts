@@ -17,10 +17,25 @@
 //   9  start the run: ONE database call that, in one transaction, recovers a dead
 //      run, refuses if one is in flight (409), applies the per-employee cooldown
 //      and the per-manager daily cap (429), and records the run
-//  10  call the model, with the shared validation and one repair attempt
+//  10  call the model, with the shared validation and one repair attempt, all
+//      inside ONE deadline that started when the request arrived (see below)
 //  11  record how many provider requests were made (operational data)
 //  12  save through the service-role-only SQL function, which re-checks the
 //      employee, the review count and the source hash itself
+// The time budget: the deadline is fixed once, as `started + GENERATION_DEADLINE_MS`,
+// before anything else happens. Every provider attempt, retry wait and the repair
+// request share it, so the work before the model (reads, the run start) is counted
+// too. If it runs out, the run is marked failed (`deadline_exceeded`, 503) and the
+// answer is sent well before the Server Action stops waiting (generation-limits.ts).
+// After the deadline only database calls remain, each capped at
+// REST_REQUEST_TIMEOUT_MS. The reply is due by `respondBy` = deadline + two such calls
+// (CLEANUP_RESERVE_MS): saving the draft and, if that fails, marking the run failed.
+// Two things keep that true when the database is slow:
+//   * the diagnostic request count is only recorded if recording, saving and, if the
+//     save fails, marking the run failed would all still fit before `respondBy`;
+//   * marking a run failed a second time (after the first attempt itself failed) is
+//     only tried if it fits before `respondBy`.
+// And no run is created that has too little time left to reach the model.
 // The caller's identity comes from the verified JWT, the role from the database.
 // Nothing the request body says about who is asking is used.
 //
@@ -29,11 +44,18 @@
 // a stack trace or a secret. Logs carry only the fields of LogEvent.
 
 import { PUBLIC_ERROR_STATUS } from "../_shared/errors.ts";
-import { COOLDOWN_SECONDS, DAILY_CAP, STALE_RUN_SECONDS } from "../_shared/generation-limits.ts";
+import {
+  CLEANUP_RESERVE_MS,
+  COOLDOWN_SECONDS,
+  DAILY_CAP,
+  GENERATION_DEADLINE_MS,
+  REST_REQUEST_TIMEOUT_MS,
+  STALE_RUN_SECONDS,
+} from "../_shared/generation-limits.ts";
 import type { ApiErrorCode } from "../_shared/generate-contract.ts";
 import { generateInsight } from "../_shared/generate.ts";
 import { INSIGHT_SCHEMA_VERSION, type InsightContent } from "../_shared/insight-schema.ts";
-import type { FetchLike } from "../_shared/openai-client.ts";
+import { MIN_ATTEMPT_MS, type FetchLike } from "../_shared/openai-client.ts";
 import type { Usage } from "../_shared/openai-response.ts";
 import { PROMPT_VERSION } from "../_shared/prompt.ts";
 import { parseReviewSnapshot } from "../_shared/source-snapshot.ts";
@@ -46,13 +68,11 @@ import type { ProviderConfig, ProviderProblem } from "./config.ts";
 // The cost-control numbers live in _shared/generation-limits.ts. They are handed
 // to the database function that enforces them, so the check and the insert of a
 // run are one transaction.
-export { COOLDOWN_SECONDS, DAILY_CAP, STALE_RUN_SECONDS };
+export { COOLDOWN_SECONDS, DAILY_CAP, GENERATION_DEADLINE_MS, STALE_RUN_SECONDS };
 export const MAX_BODY_BYTES = 1024;
-/** Per OpenAI request. */
+/** Per OpenAI request. An attempt is also cut short by the shared deadline, whichever comes first. */
 export const PROVIDER_TIMEOUT_MS = 45_000;
 export const PROVIDER_MAX_RETRIES = 2;
-/** For all provider attempts and waits together. The platform allows more; this leaves headroom. */
-export const PROVIDER_DEADLINE_MS = 100_000;
 
 // ---------------------------------------------------------------------------
 // Public error codes (the list lives in _shared/generate-contract.ts, which the
@@ -218,6 +238,12 @@ const DRAFT_ERRORS: Record<string, { api: ApiErrorCode; runCode: string; markRun
 export async function handleRequest(request: Request, deps: Deps): Promise<Response> {
   const requestId = deps.newRequestId();
   const started = deps.now();
+  const deadlineAt = started + GENERATION_DEADLINE_MS;
+  /** The latest moment the reply should be sent: the deadline, then the database cleanup. */
+  const respondBy = deadlineAt + CLEANUP_RESERVE_MS;
+  /** True if `calls` sequential database calls, each taking its full timeout, would still end by `respondBy`. */
+  const cleanupFits = (calls: number): boolean => deps.now() + calls * REST_REQUEST_TIMEOUT_MS <= respondBy;
+  let failAttempts = 0;
   let runId: string | null = null;
 
   const respond = (
@@ -249,6 +275,12 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
 
   const fail = (code: ApiErrorCode, extra: Partial<LogEvent> = {}, body: Record<string, unknown> = {}, headers: Record<string, string> = {}) =>
     respond(STATUS[code], { error: code, ...body }, code, { errorCode: code, ...extra }, headers);
+
+  /** Marks the run failed. Counted, so a repeat attempt can be held back when time is short. */
+  const markFailed = async (id: string, details: FailedRun): Promise<void> => {
+    failAttempts += 1;
+    await deps.admin.failRun(id, details);
+  };
 
   try {
     // 1. Method.
@@ -301,6 +333,12 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
     //    records the run, so two requests can not both slip through. Cooldown and
     //    cap count every run, failed ones included, because a failed run may
     //    already have been billed.
+    //    Not if the time is already so short that the model could not be called
+    //    afterwards (this call may itself take up to REST_REQUEST_TIMEOUT_MS): a run
+    //    created then could only fail at once, and would still use up the cooldown.
+    if (deadlineAt - deps.now() < REST_REQUEST_TIMEOUT_MS + Math.min(PROVIDER_TIMEOUT_MS, MIN_ATTEMPT_MS)) {
+      return fail("upstream_unavailable", { errorCode: "deadline_exceeded" });
+    }
     const run = await deps.admin.startRun(target.id, caller.id, {
       cooldownSeconds: COOLDOWN_SECONDS,
       dailyCap: DAILY_CAP,
@@ -326,7 +364,8 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
         fetchFn: deps.fetchFn,
         timeoutMs: PROVIDER_TIMEOUT_MS,
         maxRetries: PROVIDER_MAX_RETRIES,
-        deadlineMs: PROVIDER_DEADLINE_MS,
+        // Absolute, from the start of the request. Not recomputed for a retry or the repair.
+        deadlineAt,
         sleep: deps.sleep,
         random: deps.random,
         now: deps.now,
@@ -341,7 +380,7 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
     });
 
     if (!outcome.ok) {
-      await deps.admin.failRun(runId, {
+      await markFailed(runId, {
         errorCode: outcome.failure.errorCode,
         model: provider.model,
         promptVersion: PROMPT_VERSION,
@@ -356,11 +395,15 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
     }
 
     // 11. Operational data, while the run is still open (a finished run is frozen).
-    //     Best effort: failing to record a count must not lose a good insight.
-    try {
-      await deps.admin.recordProviderRequests(runId, outcome.requests);
-    } catch {
-      // Nothing to do. The count is diagnostic only.
+    //     Best effort: failing to record a count must not lose a good insight. It is
+    //     skipped when the database is slow AND the time is nearly up, so that
+    //     recording, saving and (if saving fails) failing the run still end by `respondBy`.
+    if (cleanupFits(3)) {
+      try {
+        await deps.admin.recordProviderRequests(runId, outcome.requests);
+      } catch {
+        // Nothing to do. The count is diagnostic only.
+      }
     }
     // 12. Save. create_ai_insight_draft re-checks everything against the database.
     const saved = await deps.admin.createDraft({
@@ -379,7 +422,7 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
       const known = saved.sqlState === null ? undefined : DRAFT_ERRORS[saved.sqlState];
       const mapped = known ?? { api: "internal_error" as const, runCode: "save_failed", markRunFailed: true };
       if (mapped.markRunFailed) {
-        await deps.admin.failRun(runId, { errorCode: mapped.runCode, model: provider.model, latencyMs: outcome.latencyMs });
+        await markFailed(runId, { errorCode: mapped.runCode, model: provider.model, latencyMs: outcome.latencyMs });
       }
       return respond(STATUS[mapped.api], { error: mapped.api }, mapped.api, { errorCode: mapped.runCode, ...usageLog(outcome.usage) });
     }
@@ -389,9 +432,11 @@ export async function handleRequest(request: Request, deps: Deps): Promise<Respo
     // Anything unexpected. Only the error's class name is kept: a message can
     // contain a query, a URL or data.
     const name = error instanceof Error ? error.name.slice(0, 40) : "unknown";
-    if (runId !== null) {
+    // The first attempt is always made. A second one, after an earlier attempt
+    // failed, only if it can still end by `respondBy`.
+    if (runId !== null && (failAttempts === 0 || cleanupFits(1))) {
       try {
-        await deps.admin.failRun(runId, { errorCode: "internal_error" });
+        await markFailed(runId, { errorCode: "internal_error" });
       } catch {
         // The stale-run recovery will clear it.
       }

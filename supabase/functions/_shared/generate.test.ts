@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 
 import { generateInsight, type GenerateParams } from "./generate.ts";
+import type { FetchLike } from "./openai-client.ts";
 import { INSIGHT_SCHEMA_VERSION } from "./insight-schema.ts";
 import { PROMPT_VERSION } from "./prompt.ts";
 import { FAKE_API_KEY, INJECTION_FEEDBACK, REVIEWS, snapshot, snapshotWithFeedback, validContent } from "./testing/fixtures.ts";
@@ -265,6 +266,121 @@ describe("nothing secret in any outcome", () => {
       expect(text).not.toContain("UPSTREAM-MESSAGE-LEAK");
       expect(text).not.toContain("MODEL-OUTPUT-MARKER");
     }
+  });
+});
+
+describe("one deadline for the first request, the repair, and all their retries", () => {
+  /** Wraps a scripted fetch so each call spends `spend[i]` ms of fake time before it answers. */
+  function timed(steps: Step[], spend: number[], deadlineAt: number, overrides: Parameters<typeof testClient>[1] = {}) {
+    const fake = fakeFetch(steps);
+    const client = testClient(fake.fetchFn, { deadlineAt, timeoutMs: 45_000, ...overrides });
+    const starts: number[] = [];
+    const inner = client.options.fetchFn;
+    client.options.fetchFn = (url, init) => {
+      starts.push(client.clock.t);
+      client.clock.t += spend[Math.min(starts.length - 1, spend.length - 1)];
+      return inner(url, init);
+    };
+    const run = () => generateInsight({ snapshot: snapshot(), model: "test-model-not-real", client: client.options });
+    return { fake, client, starts, run };
+  }
+
+  it("still repairs when the first reply used only part of the budget (behaviour unchanged)", async () => {
+    const { fake, run } = timed([okStep(contentBody(badSummary())), okStep(contentBody(validContent()))], [20_000, 20_000], 80_000);
+    const outcome = await run();
+    expect(outcome.ok).toBe(true);
+    expect(outcome.repaired).toBe(true);
+    expect(outcome.requests).toBe(2);
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it("skips the repair, and says why, when the first reply used most of the budget", async () => {
+    // 75 s of 80 s are gone when the invalid answer arrives; 5 s is not enough for a model call.
+    const { fake, run } = timed([okStep(contentBody(badSummary())), okStep(contentBody(validContent()))], [75_000], 80_000);
+    const outcome = await run();
+    expect(fake.calls).toHaveLength(1);
+    expect(outcome.ok).toBe(false);
+    expect(outcome.repaired).toBe(false);
+    expect(outcome.requests).toBe(1);
+    expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "deadline_exceeded", publicCode: "upstream_unavailable", repairable: false });
+    // The first reply was billed, so its usage is still reported.
+    expect(outcome.usage?.inputTokens).toBe(900);
+  });
+
+  it("skips the repair at the exact edge: one millisecond short of the shortest useful attempt", async () => {
+    const edge = timed([okStep(contentBody(badSummary())), okStep(contentBody(validContent()))], [70_001], 80_000);
+    expect((await edge.run()).ok).toBe(false);
+    expect(edge.fake.calls).toHaveLength(1);
+
+    const fits = timed([okStep(contentBody(badSummary())), okStep(contentBody(validContent()))], [70_000], 80_000);
+    expect((await fits.run()).ok).toBe(true);
+    expect(fits.fake.calls).toHaveLength(2);
+  });
+
+  it("counts the first request's retries against the repair's time", async () => {
+    // Two 503s (30 s each, with waits), then an invalid answer after 12 s. At about
+    // 73 s of 80 s, the repair has too little left and is not sent.
+    const { fake, starts, run } = timed(
+      [{ status: 503, json: {} }, { status: 503, json: {} }, okStep(contentBody(badSummary())), okStep(contentBody(validContent()))],
+      [30_000, 30_000, 12_000],
+      80_000,
+    );
+    const outcome = await run();
+    expect(fake.calls).toHaveLength(3);
+    expect(starts[2]).toBeGreaterThan(60_000);
+    expect(outcome.repaired).toBe(false);
+    expect(outcome.requests).toBe(3);
+    expect(!outcome.ok && outcome.failure.errorCode).toBe("deadline_exceeded");
+  });
+
+  it("a repair that runs into the deadline is cut off at that same deadline, not given a fresh budget", async () => {
+    // Real timers, small numbers: 100 ms budget, the first reply uses 60 ms of fake time, then the repair hangs.
+    const signals: AbortSignal[] = [];
+    const first = fakeFetch([okStep(contentBody(badSummary()))]);
+    const client = testClient(first.fetchFn, { deadlineAt: 100, timeoutMs: 5000, minAttemptMs: 5, maxRetries: 0 });
+    let call = 0;
+    const hang: FetchLike = (url, init) => {
+      call += 1;
+      if (call === 1) {
+        client.clock.t += 60;
+        return first.fetchFn(url, init);
+      }
+      signals.push(init.signal);
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    client.options.fetchFn = hang;
+    const started = Date.now();
+    const outcome = await generateInsight({ snapshot: snapshot(), model: "test-model-not-real", client: client.options });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(call).toBe(2);
+    expect(signals[0].aborted).toBe(true);
+    expect(outcome.repaired).toBe(true);
+    expect(outcome.requests).toBe(2);
+    expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "deadline_exceeded", publicCode: "upstream_unavailable" });
+    expect(outcome.usage?.inputTokens).toBe(900);
+  });
+
+  it("the repair's own retries stop when the shared budget is spent", async () => {
+    // First reply invalid after 10 s. The repair then gets 503s that each take 30 s.
+    const { starts, run, client } = timed(
+      [okStep(contentBody(badSummary())), { status: 503, json: {} }],
+      [10_000, 30_000],
+      80_000,
+      { maxRetries: 10 },
+    );
+    const outcome = await run();
+    expect(outcome.ok).toBe(false);
+    for (const start of starts) expect(start).toBeLessThanOrEqual(80_000 - 10_000);
+    expect(client.clock.t).toBeLessThan(80_000 + 30_000);
+  });
+
+  it("sends nothing at all when the deadline has already passed", async () => {
+    const { fake, client, run } = timed([okStep(contentBody(validContent()))], [0], 1000);
+    client.clock.t = 1000;
+    const outcome = await run();
+    expect(fake.calls).toHaveLength(0);
+    expect(outcome.requests).toBe(0);
+    expect(!outcome.ok && outcome.failure.errorCode).toBe("deadline_exceeded");
   });
 });
 

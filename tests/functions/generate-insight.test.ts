@@ -14,6 +14,7 @@ import { spawnSync } from "node:child_process";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from "vitest";
 
+import { GENERATION_DEADLINE_MS, INVOKE_TIMEOUT_MS, STALE_RUN_SECONDS } from "@insight-shared/generation-limits.ts";
 import { startMockOpenAi, type MockOpenAi } from "../support/mock-openai-server";
 import { MANAGER_ID, PUBLISHABLE_KEY, SUPABASE_URL, clientWithToken, employeeUuid, restoreReviewBaseline, sql } from "../support/local-db";
 
@@ -536,4 +537,65 @@ describe("what leaves the function", () => {
     for (const feedback of reviews) expect(logs).not.toContain(feedback.slice(0, 25));
     for (const identifying of ["Amara", "okafor", "marcus.hale"]) expect(logs).not.toContain(identifying);
   });
+});
+
+// ---------------------------------------------------------------------------
+// The shared deadline, in REAL time, in the real edge runtime. These two tests
+// each wait about 80 seconds (GENERATION_DEADLINE_MS), because that is the point:
+// the function must stop its provider work at the deadline, mark the run failed,
+// and answer well before the Server Action stops waiting (INVOKE_TIMEOUT_MS) and
+// before a live run could be recovered as dead (STALE_RUN_SECONDS).
+// ---------------------------------------------------------------------------
+describe("the shared deadline, in real time", () => {
+  const SLOW_TEST_MS = 150_000;
+  // The provider never answers within the budget.
+  const HANGS_MS = 150_000;
+
+  async function timed<T>(work: () => Promise<T>): Promise<{ result: T; seconds: number }> {
+    const started = Date.now();
+    const result = await work();
+    return { result, seconds: (Date.now() - started) / 1000 };
+  }
+
+  it(
+    "a provider that never answers is cut off at the deadline: 503, run failed (not left running), nothing saved, answered in time",
+    async () => {
+      mock.queue("slow", "slow", "slow", "slow");
+      mock.setSlowMs(HANGS_MS);
+      const { result, seconds } = await timed(() => generate(AMARA));
+      expect(result.status).toBe(503);
+      expect(result.body).toMatchObject({ error: "upstream_unavailable" });
+      // Stopped at the deadline (80 s), not at a per-attempt timeout, and not later than the reply limit (100 s).
+      expect(seconds).toBeGreaterThanOrEqual(78);
+      expect(seconds).toBeLessThanOrEqual(GENERATION_DEADLINE_MS / 1000 + 5);
+      expect(seconds).toBeLessThan(INVOKE_TIMEOUT_MS / 1000);
+      expect(seconds).toBeLessThan(STALE_RUN_SECONDS);
+      // The first attempt used its own 45 s timeout; the retry got only what was left, and was cut off at the deadline.
+      expect(mock.requests).toHaveLength(2);
+      expect(sql("select status || ':' || error_code || ':' || provider_requests from public.ai_insight_generations;")).toBe("failed:deadline_exceeded:2");
+      expect(count("ai_insights")).toBe(0);
+      expect(count("ai_insight_generations", "status = 'running'")).toBe(0);
+    },
+    SLOW_TEST_MS,
+  );
+
+  it(
+    "a repair that hangs shares the same deadline: the run ends failed at the deadline, with the first request and the repair's attempts counted",
+    async () => {
+      mock.queue("invalid", "slow", "slow", "slow");
+      mock.setSlowMs(HANGS_MS);
+      const { result, seconds } = await timed(() => generate(AMARA));
+      expect(result.status).toBe(503);
+      expect(seconds).toBeGreaterThanOrEqual(78);
+      expect(seconds).toBeLessThanOrEqual(GENERATION_DEADLINE_MS / 1000 + 5);
+      // The first request came back at once. The repair's first attempt used its 45 s timeout and its retry was cut off
+      // at the same deadline: three requests in all, and no fresh budget for the repair.
+      expect(mock.requests).toHaveLength(3);
+      expect(sql("select status || ':' || error_code || ':' || provider_requests from public.ai_insight_generations;")).toBe("failed:deadline_exceeded:3");
+      expect(count("ai_insights")).toBe(0);
+      expect(count("ai_insight_generations", "status = 'running'")).toBe(0);
+    },
+    SLOW_TEST_MS,
+  );
+
 });

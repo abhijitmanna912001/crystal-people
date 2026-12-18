@@ -22,6 +22,7 @@
 //     database error CODE. The response body (which can echo data) is dropped.
 //   * The service key is held in this closure. It is never returned or logged.
 
+import { REST_REQUEST_TIMEOUT_MS } from "../_shared/generation-limits.ts";
 import type { Result } from "../_shared/result.ts";
 import type { AdminPort, DraftInput, EmployeeRow, FailedRun, UserPort } from "./handler.ts";
 import type { SupabaseConfig } from "./config.ts";
@@ -45,7 +46,6 @@ export class RestError extends Error {
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH = /^v1:[0-9a-f]{64}$/;
-const REQUEST_TIMEOUT_MS = 10_000;
 
 function uuid(value: string): string {
   if (!UUID.test(value)) throw new RestError(0, "invalid_identifier");
@@ -81,7 +81,7 @@ export function createRestClient(config: SupabaseConfig, fetchFn: RestFetch) {
     body?: unknown,
   ): Promise<Call> {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
+    const timer = setTimeout(() => controller.abort(), REST_REQUEST_TIMEOUT_MS);
     try {
       const response = await fetchFn(`${config.url}${path}`, {
         method,
