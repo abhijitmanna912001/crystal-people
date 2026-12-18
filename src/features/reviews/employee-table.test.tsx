@@ -3,8 +3,8 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/link", () => import("@/test/next-link-mock"));
 
-import { DEPARTMENTS, MOCK_EMPLOYEES } from "@/features/employees/mock-data";
-import { MOCK_REFERENCE_MONTH, MOCK_REVIEWS } from "@/features/reviews/mock-data";
+import { DEPARTMENTS, MOCK_EMPLOYEES } from "@/test/fixtures/employees";
+import { MOCK_REFERENCE_MONTH, MOCK_REVIEWS } from "@/test/fixtures/reviews";
 
 import { EmployeeTable } from "./employee-table";
 import { ReviewStatusBadge } from "./review-status-badge";

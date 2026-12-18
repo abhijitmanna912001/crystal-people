@@ -2,7 +2,6 @@ import { PencilIcon, PlusIcon } from "lucide-react";
 import Link from "next/link";
 
 import { EmptyState } from "@/components/shared/empty-state";
-import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { CriterionScoreList } from "@/features/reviews/criterion-score-list";
@@ -12,31 +11,48 @@ import { reviewHref } from "@/features/reviews/review-links";
 import { ReviewMonthBadge } from "@/features/reviews/review-month-badge";
 import { reviewAverage } from "@/features/reviews/scoring";
 import { cn } from "@/lib/utils";
-import type { MonthKey } from "@/types/performance";
 
 type ReviewTimelineProps = {
   /** Newest first, from `buildReviewTimeline`. */
   entries: readonly ReviewTimelineEntry[];
-  employeeId: string;
-  /** Months whose review was created or edited in this demo session. */
-  demoMonths: ReadonlySet<MonthKey>;
   /** Id of the heading that names the list. */
   labelledBy: string;
-};
+} & (
+  | {
+      /** The manager's view: each month has a Create or Edit review link. */
+      audience?: "manager";
+      employeeId: string;
+    }
+  | {
+      /** The employee's own view: read-only, no links, no manager actions. */
+      audience: "employee";
+      employeeId?: undefined;
+    }
+);
 
 /**
  * Month-by-month history. Reviewed months show scores and feedback. Pending
  * and Missing months show no score at all (never a zero). With no review at
  * all the list is replaced by an empty state.
  */
-export function ReviewTimeline({ entries, employeeId, demoMonths, labelledBy }: ReviewTimelineProps) {
+export function ReviewTimeline(props: ReviewTimelineProps) {
+  const { entries, labelledBy } = props;
+  const audience = props.audience ?? "manager";
+  const employeeId = props.employeeId;
   if (!entries.some((entry) => entry.status === "reviewed")) {
     return (
       <Card className="shadow-card">
-        <EmptyState
-          title="No reviews yet"
-          description="No monthly review has been recorded for this employee. Create the first one from the review actions above."
-        />
+        {audience === "employee" ? (
+          <EmptyState
+            title="No reviews yet"
+            description="Your manager has not completed a review yet. Your scores and feedback will appear here."
+          />
+        ) : (
+          <EmptyState
+            title="No reviews yet"
+            description="No monthly review has been recorded for this employee. Create the first one from the review actions above."
+          />
+        )}
       </Card>
     );
   }
@@ -44,12 +60,7 @@ export function ReviewTimeline({ entries, employeeId, demoMonths, labelledBy }: 
   return (
     <ol aria-labelledby={labelledBy} className="flex flex-col gap-3">
       {entries.map((entry) => (
-        <ReviewTimelineItem
-          key={entry.month}
-          entry={entry}
-          employeeId={employeeId}
-          isDemoChange={demoMonths.has(entry.month)}
-        />
+        <ReviewTimelineItem key={entry.month} entry={entry} employeeId={employeeId} audience={audience} />
       ))}
     </ol>
   );
@@ -58,11 +69,11 @@ export function ReviewTimeline({ entries, employeeId, demoMonths, labelledBy }: 
 function ReviewTimelineItem({
   entry,
   employeeId,
-  isDemoChange,
+  audience,
 }: {
   entry: ReviewTimelineEntry;
-  employeeId: string;
-  isDemoChange: boolean;
+  employeeId: string | undefined;
+  audience: "manager" | "employee";
 }) {
   const label = formatMonth(entry.month);
   const reviewed = entry.status === "reviewed";
@@ -72,27 +83,28 @@ function ReviewTimelineItem({
       <Card className="gap-3 px-4 shadow-card" data-status={entry.status}>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <h3 className="text-base font-semibold">{label}</h3>
-          <ReviewMonthBadge status={entry.status} />
-          {isDemoChange ? <Badge variant="outline">Demo change</Badge> : null}
+          <ReviewMonthBadge status={entry.status} audience={audience} />
           {/* prefetch off: each employee page links to up to 12 form routes. */}
-          <Link
-            href={reviewHref(employeeId, entry.month)}
-            prefetch={false}
-            className={cn(
-              buttonVariants({
-                variant: entry.status === "pending" ? "default" : "outline",
-              }),
-              "ml-auto",
-            )}
-          >
-            {reviewed ? (
-              <PencilIcon aria-hidden="true" data-icon="inline-start" />
-            ) : (
-              <PlusIcon aria-hidden="true" data-icon="inline-start" />
-            )}
-            {reviewed ? "Edit review" : "Create review"}{" "}
-            <span className="sr-only">for {label}</span>
-          </Link>
+          {audience === "manager" && employeeId ? (
+            <Link
+              href={reviewHref(employeeId, entry.month)}
+              prefetch={false}
+              className={cn(
+                buttonVariants({
+                  variant: entry.status === "pending" ? "default" : "outline",
+                }),
+                "ml-auto",
+              )}
+            >
+              {reviewed ? (
+                <PencilIcon aria-hidden="true" data-icon="inline-start" />
+              ) : (
+                <PlusIcon aria-hidden="true" data-icon="inline-start" />
+              )}
+              {reviewed ? "Edit review" : "Create review"}{" "}
+              <span className="sr-only">for {label}</span>
+            </Link>
+          ) : null}
         </div>
 
         {entry.status === "reviewed" ? (
@@ -113,7 +125,9 @@ function ReviewTimelineItem({
           </>
         ) : entry.status === "pending" ? (
           <p className="text-sm text-muted-foreground">
-            No review yet. {label} is the current review period.
+            {audience === "employee"
+              ? `Your review for ${label} has not been completed yet. ${label} is the current review period.`
+              : `No review yet. ${label} is the current review period.`}
           </p>
         ) : (
           <p className="text-sm text-muted-foreground">

@@ -21,6 +21,11 @@ export type ReviewStatus = "completed" | "pending";
  */
 export type TeamMember = Pick<Employee, "id" | "name" | "jobTitle" | "department">;
 
+/** The distinct departments of the team, alphabetical, for the filter. */
+export function listDepartments(members: readonly Pick<TeamMember, "department">[]): string[] {
+  return [...new Set(members.map((member) => member.department))].sort((a, b) => a.localeCompare(b, "en"));
+}
+
 /**
  * One dashboard table row. Plain serializable data, safe to pass to a Client
  * Component. It deliberately has no email and no feedback text.

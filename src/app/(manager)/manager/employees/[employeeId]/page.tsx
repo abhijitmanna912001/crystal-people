@@ -1,60 +1,32 @@
-import { ArrowLeftIcon } from "lucide-react";
 import type { Metadata } from "next";
-import Link from "next/link";
-import { notFound } from "next/navigation";
+import { Suspense } from "react";
 
-import { PageHeader } from "@/components/layout/page-header";
-import { buttonVariants } from "@/components/ui/button";
-import { EmployeeProfile } from "@/features/employees/employee-profile";
-import { MOCK_EMPLOYEES, getEmployeeById } from "@/features/employees/mock-data";
-import { EmployeeReviewsPanel } from "@/features/reviews/employee-reviews-panel";
-import { getReviewsForEmployee } from "@/features/reviews/mock-data";
-import { cn } from "@/lib/utils";
+import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { EmployeeDetailSection } from "@/features/employees/employee-detail-section";
 
-// The 20 synthetic ids are known ahead of time, so they are prerendered and
-// `params` can be awaited directly (Cache Components, dynamic routes docs).
-// An id outside this list is rendered on first request and returns a 404.
-export function generateStaticParams() {
-  return MOCK_EMPLOYEES.map((employee) => ({ employeeId: employee.id }));
-}
+// A static title: reading the employee's name here would make the metadata
+// depend on the database and the session. The name is the page heading.
+export const metadata: Metadata = {
+  title: "Employee",
+};
 
-export async function generateMetadata({
+// Generating an AI insight is a Server Action used on this page. It waits for
+// the generate-insight Edge Function, which stops its own work at about 100
+// seconds, so the page's Server Actions are allowed 120 (see the Next.js
+// maxDuration docs: set on the page, it applies to every Server Action used here).
+export const maxDuration = 120;
+
+// The ids are not known ahead of time any more (they are database rows), so
+// there is no generateStaticParams. `params` and `searchParams` are passed down
+// as promises and awaited inside the boundary, as docs/folder-conventions.md
+// requires.
+export default function EmployeePage({
   params,
-}: PageProps<"/manager/employees/[employeeId]">): Promise<Metadata> {
-  const { employeeId } = await params;
-  const employee = getEmployeeById(employeeId);
-  return { title: employee ? employee.name : "Employee not found" };
-}
-
-// Server Component. The profile is rendered here; the review overview and
-// history go to a Client Component that merges the session's demo changes,
-// and it only receives the review data and the start month.
-export default async function EmployeePage({
-  params,
+  searchParams,
 }: PageProps<"/manager/employees/[employeeId]">) {
-  const { employeeId } = await params;
-  const employee = getEmployeeById(employeeId);
-  if (!employee) notFound();
-
   return (
-    <div className="flex flex-col gap-6">
-      <Link
-        href="/manager"
-        className={cn(buttonVariants({ variant: "ghost", size: "sm" }), "-ml-3 w-fit")}
-      >
-        <ArrowLeftIcon aria-hidden="true" />
-        Back to overview
-      </Link>
-      <PageHeader
-        title={employee.name}
-        description={`${employee.jobTitle} · ${employee.department}`}
-      />
-      <EmployeeProfile employee={employee} />
-      <EmployeeReviewsPanel
-        employeeId={employee.id}
-        startMonth={employee.startMonth}
-        baseReviews={getReviewsForEmployee(employee.id)}
-      />
-    </div>
+    <Suspense fallback={<PageSkeleton />}>
+      <EmployeeDetailSection params={params} searchParams={searchParams} />
+    </Suspense>
   );
 }

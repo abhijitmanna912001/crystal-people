@@ -3,7 +3,6 @@
 // "missing" (an earlier month in the window). Neither ever contributes a score.
 
 import {
-  DEFAULT_REVIEW_WINDOW,
   getReviewableMonths,
   sortReviewsNewestFirst,
   type ReviewWindowConfig,
@@ -29,7 +28,7 @@ export type ReviewTimelineStatus = ReviewTimelineEntry["status"];
 export function buildReviewTimeline(
   employee: Pick<Employee, "id" | "startMonth">,
   reviews: readonly Review[],
-  config: ReviewWindowConfig = DEFAULT_REVIEW_WINDOW,
+  config: ReviewWindowConfig,
 ): ReviewTimelineEntry[] {
   const own = new Map<MonthKey, Review>();
   for (const review of reviews) {

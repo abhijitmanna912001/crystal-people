@@ -1,23 +1,27 @@
 import type { ReactNode } from "react";
 
-import { DEMO_IDENTITIES } from "./demo-identities";
 import { DesktopSidebar } from "./desktop-sidebar";
 import { MobileNav } from "./mobile-nav";
 import type { AppRole } from "./nav-config";
 import { SampleDataBanner } from "./sample-data-banner";
-import { UserMenu } from "./user-menu";
 
 type AppShellProps = {
   role: AppRole;
+  /**
+   * The header's user menu. The layout passes it inside <Suspense>, because it
+   * reads the session; the shell itself reads nothing.
+   */
+  userMenu: ReactNode;
   children: ReactNode;
 };
 
 /**
  * Shared shell for the manager and employee areas. Synchronous on purpose: it
  * reads no cookies, headers or params, so the shell stays part of the static
- * prerender. Identity is a fixed demo value, not a session.
+ * prerender. Everything that depends on who is signed in (the user menu, the
+ * role check on the page) is handed in and streams in behind <Suspense>.
  */
-export function AppShell({ role, children }: AppShellProps) {
+export function AppShell({ role, userMenu, children }: AppShellProps) {
   return (
     <div className="flex min-h-full flex-1 flex-col">
       <a
@@ -31,7 +35,7 @@ export function AppShell({ role, children }: AppShellProps) {
         <MobileNav role={role} />
         <span className="text-base font-semibold tracking-tight">Crystal People</span>
         <div className="ml-auto">
-          <UserMenu identity={DEMO_IDENTITIES[role]} currentRole={role} />
+          {userMenu}
         </div>
       </header>
       <div className="flex flex-1">

@@ -3,24 +3,22 @@ import { describe, expect, it, vi } from "vitest";
 
 vi.mock("next/link", () => import("@/test/next-link-mock"));
 
-import { getEmployeeById } from "@/features/employees/mock-data";
-import { getReviewsForEmployee } from "@/features/reviews/mock-data";
-import type { MonthKey } from "@/types/performance";
+import { getEmployeeById } from "@/test/fixtures/employees";
+import { MOCK_REVIEW_WINDOW, getReviewsForEmployee } from "@/test/fixtures/reviews";
 
 import { buildReviewTimeline } from "./review-history";
 import { ReviewTimeline } from "./review-timeline";
 
-function renderTimeline(employeeId: string, demoMonths: readonly MonthKey[] = []) {
+function renderTimeline(employeeId: string) {
   const employee = getEmployeeById(employeeId);
   if (!employee) throw new Error(`Missing ${employeeId}`);
-  const entries = buildReviewTimeline(employee, getReviewsForEmployee(employeeId));
+  const entries = buildReviewTimeline(employee, getReviewsForEmployee(employeeId), MOCK_REVIEW_WINDOW);
   return render(
     <>
       <h2 id="history">Monthly review history</h2>
       <ReviewTimeline
         entries={entries}
         employeeId={employeeId}
-        demoMonths={new Set(demoMonths)}
         labelledBy="history"
       />
     </>,
@@ -107,12 +105,10 @@ describe("ReviewTimeline", () => {
     expect(screen.getAllByRole("link", { name: /^Edit review for / })).toHaveLength(9);
   });
 
-  it("labels reviews changed in this demo session", () => {
-    renderTimeline("emp-001", ["2026-12"]);
+  it("carries no demo-session labels: every review is a stored one", () => {
+    renderTimeline("emp-001");
 
-    expect(item("December 2026").getByText("Demo change")).toBeInTheDocument();
-    expect(item("November 2026").queryByText("Demo change")).not.toBeInTheDocument();
-    expect(screen.getAllByText("Demo change")).toHaveLength(1);
+    expect(screen.queryByText("Demo change")).not.toBeInTheDocument();
   });
 
   it("shows an empty state instead of a list when there are no reviews", () => {

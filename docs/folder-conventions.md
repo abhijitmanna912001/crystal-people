@@ -22,13 +22,24 @@ docs/             Project documentation
 
 Directories that hold only a `.gitkeep` are placeholders for later phases.
 
+`src/features/insights/` follows the same file rules, split by audience so the
+employee's page can not reach manager code:
+
+| Files | Audience |
+|---|---|
+| `queries.ts`, `actions.ts`, `editing.ts`, `generation.ts`, `generation-status.ts`, `insight-panel*.tsx`, `insight-editor.tsx`, `generate-insight-button.tsx`, `generation-notice.tsx`, `insight-workspace.tsx` | **Manager only.** Imported only by the manager's employee page |
+| `my-insight-queries.ts`, `my-insight-view.ts`, `my-insight-panel.tsx`, `my-insight-section.tsx` | **Employee.** No argument from the request, no client component, no import of anything above |
+| `insight-view.ts`, `insight-content-view.tsx` | Shared, pure or server-rendered; no link or id leaves them unless the caller asks |
+
+`src/lib/security-guards.test.ts` fails if the employee side reaches a manager-only file.
+
 ## File naming inside `features/<name>/`
 
 | File | Rule |
 |---|---|
 | `queries.ts` | Starts with `import "server-only"`. Request-time reads under the user's Supabase session. **Never** uses `use cache`. |
-| `actions.ts` | Starts with `"use server"`. Mutations. Every action validates input with Zod and re-checks authorization itself. |
-| `schema.ts` | Plain Zod. Imported by both forms (client) and actions (server). |
+| `actions.ts` | Starts with `"use server"`. Mutations. Every action re-checks authentication and role itself, then re-validates its input with the same plain validator functions the form uses (`validate-review.ts`, `review-rules.ts`). The project has no Zod dependency. |
+| `validate-*.ts` | Plain, dependency-free validator functions. Imported by both forms (client) and actions (server), so the browser and the server apply the same rules. The database constraints and triggers then check again. |
 | `sections/*.tsx` | Async Server Components that fetch data. They are the targets of `<Suspense>`. |
 | `*.tsx` with `"use client"` | Leaf components only: forms, charts, filters, animation wrappers. |
 
@@ -145,89 +156,138 @@ means "none of the patterns above were found", not "nothing is cached
 unsafely". Postgres RLS and server-side authorization remain the real
 protection.
 
-## Demo review session (Checkpoint 5)
+## Reviews and the database (Checkpoint 6)
 
-Until Supabase is connected, reviews a manager creates or edits exist only in
-the browser tab's memory. Nothing is written to a database, cookies,
-`localStorage` or `sessionStorage`, and every screen that shows or saves a
-review says so (`features/reviews/demo-messages.ts`).
+Reviews and employees live in Postgres. Nothing is kept in browser memory,
+cookies, `localStorage` or `sessionStorage`, and no page is prerendered with
+people or review data in it. The earlier in-memory demo session (a provider
+that overlaid unsaved changes on a synthetic dataset) is gone.
 
 ### How it works
 
-- `ReviewSessionProvider` (`features/reviews/review-session.tsx`) wraps only
-  `children` inside the synchronous manager layout. It starts empty on the
-  server and in the browser, so the first client render matches the server HTML.
-- It stores an overlay: the reviews created or edited in this session, keyed by
-  employee and month. It never stores a copy of the base data.
-- A Server Component page validates its params and passes plain data down. A
-  small Client Component merges the overlay over that data with the pure
-  `mergeReviews(base, overlay)` and renders with the same pure helpers the
-  server used: `TeamOverviewClient` (dashboard), `EmployeeReviewsPanel`
-  (employee page) and `ReviewForm` (create / edit). Because the dashboard and
-  the employee page read the same overlay, a save shows up in both at once.
-- Business rules are pure and have no React in them: `review-rules.ts` (review
-  window, create, update, merge), `review-history.ts` (timeline and overview)
-  and `validate-review.ts` (form fields). They are the part that survives the
-  move to Supabase. The form validates by hand because no schema library is
-  installed yet. When Server Actions arrive, add the Zod `schema.ts` from the
-  table above and keep these helpers behind it.
+- **Reads** go through `features/employees/queries.ts` and
+  `features/reviews/queries.ts`. They are `server-only`, use the signed-in
+  user's own Supabase client, so Postgres RLS decides which rows come back,
+  and start by stating who may ask (`requireRole("manager")` or
+  `requireEmployee()`). They never use `use cache`. `React.cache` only
+  de-duplicates inside one request.
+- **Pages** are thin and synchronous. Each wraps an async section in
+  `<Suspense>` and passes `params` and `searchParams` down as promises
+  (`TeamOverview`, `EmployeeDetailSection`, `ReviewFormSection`). The sections
+  read the database for this request, so none of their data can be part of the
+  prerendered page. There is no `generateStaticParams`: the ids are database
+  rows.
+- **Saving** is the `saveReview` Server Action (`features/reviews/actions.ts`).
+  It checks the caller from the session, requires the manager role from the
+  `employees` table, validates the input with the same pure helpers the form
+  uses (`validate-review.ts`, `review-rules.ts`), and writes as the user. It
+  never sends a reviewer: a database trigger derives `reviewer_id`. On success it
+  calls `revalidatePath` and redirects to the employee page with
+  `?saved=created|edited&month=YYYY-MM`, which the server validates before it
+  shows a confirmation. Only failures return.
+- **The review period is data.** It is the single row in `review_settings`. The
+  pure functions that depend on it (`getReviewableMonths`, `validateReviewMonth`,
+  `buildReviewTimeline`) take it as a required argument and have no default.
+- **Business rules stay pure**, with no React and no I/O: `review-rules.ts`
+  (review window, content type), `review-history.ts` (timeline and overview),
+  `validate-review.ts` (form fields), `mappers.ts` (rows to domain types).
 
 ### Rules for new code
 
 1. **Client props carry only what the screen shows.** The dashboard receives
-   id, name, job title and department (no email, no feedback text). The
-   employee page keeps the profile on the server and gives the client panel
-   the employee id, start month and that employee's reviews. The form receives
+   id, name, job title and department (no email) and reviews without their
+   feedback text, because the dashboard query does not read it. The employee page
+   keeps the profile on the server and gives the client panel the employee id,
+   start month, that employee's reviews and the review period. The form receives
    ids, the name for its heading, the month and one review.
-2. **Client modules must not import `features/reviews/mock-data.ts`.** It holds
-   the whole synthetic dataset and would ship it to the browser. Fixed period
-   constants live in `review-period.ts`; import those. After a build, check:
-   `grep -rl "placeholder text for the synthetic demo" .next/static/chunks`
-   must print nothing.
-3. **No browser storage and no module-level mutable state** for demo data.
+2. **Application code never imports `src/test/`.** The invented people and
+   reviews in `src/test/fixtures/` are for unit tests, and for checking that
+   `supabase/seed.sql` still matches them. ESLint (`no-restricted-imports`) and
+   a guard test enforce it. After a build, `npm run check:build-output` must
+   pass: it fails if synthetic review text, a seeded email address or anything
+   that looks like a key or token is in the files a visitor can receive.
+3. **No browser storage and no module-level mutable state** for review data.
    The cache-boundary check only catches module-level maps named like caches,
-   so this one is a review rule.
-4. **Review routes validate on the server.** `review/[month]` calls
-   `validateReviewMonth` and `notFound()`; `generateStaticParams` prerenders
-   every employee and reviewable month (about 180 small pages). An id or month
-   outside that list ends in not-found, with the same "first request returns
-   200, later requests 404" limitation as the employee page.
+   so this one is a review rule (a guard test also looks for browser storage).
+4. **Every Server Action starts by checking the caller.** A Server Action is a
+   public POST endpoint. Read the identity from the session, require the role,
+   then look at the input. Call `redirect()` outside any `try` block, and start
+   every `catch` with `unstable_rethrow(error)`: a successful action that
+   redirects reaches its caller as a rejection with Next.js's redirect error,
+   and treating that as a failure shows an error after every save.
+5. **Unknown, malformed and hidden are the same answer.** A bad id, an unknown
+   employee and an employee the caller may not see all end in `notFound()`.
+   Not-found pages stream inside `<Suspense>`, so they return HTTP 200 with a
+   not-found body.
 
 ### Cache Components keeps left pages mounted
 
 With `cacheComponents: true`, Next.js does not unmount a page you navigate
 away from. It keeps it in the DOM, hidden, with its state, and runs its effect
-cleanups. Three consequences shape this feature:
+cleanups. Two consequences still shape the review form:
 
-- **Do not use "on mount" to mean "once".** The saved-review message is
-  derived from the provider each render. The provider watches `usePathname()`:
-  it clears the message when the path is anything but that employee's page, and
-  it clears every change when the path leaves `/manager`. That is how "changes
-  last until you reload or leave the manager area" stays true even though the
-  manager layout may stay mounted.
-- **Do not set state in an effect to react to the path.** The provider adjusts
-  its own state during render when the path changes (React's pattern for state
-  derived from props). The `react-hooks/set-state-in-effect` lint rule rejects
-  the effect version.
-- **The form is rebuilt, not patched.** `ReviewForm` gives its body a `key`
-  and bumps it in two cases: when the route is hidden (an effect cleanup), so
-  coming back never shows an old draft, and when the review stored for its
-  employee and month changes (a render-time check on the provider's overlay,
-  which also runs while the route is hidden). The second case is why a form
-  opened again after Reset demo changes is a fresh Create form. It is skipped
-  once the manager has started typing, choosing or saving. That keeps a draft
-  safe from a change made elsewhere (the form then turns into an edit, see
-  `handleSubmit`) and means a save, which itself changes the stored review,
-  never rebuilds the form it came from.
+- **Do not use "on mount" to mean "once".** A hidden page is still mounted, and
+  it still re-renders when its props change.
+- **The form is rebuilt, not patched.** `ReviewForm` gives its body a `key` and
+  bumps it in two cases: when the route is hidden (an effect cleanup), so coming
+  back never shows an old draft, and when the server's version of the month's
+  review changes (a render-time check on the `baseReview` prop, which also runs
+  while the route is hidden). It is skipped once the manager has started typing,
+  choosing or saving. That keeps a draft safe from a change made elsewhere (the
+  form then turns into an edit when the save reports a duplicate, see
+  `showFailure`) and means a save never rebuilds the form it came from. Do not
+  set state in an effect to react to props: the `react-hooks/set-state-in-effect`
+  lint rule rejects it, and the render-time check is React's pattern for it.
 
-Tests for this feature: unit and component tests sit next to the code
-(`review-rules`, `review-history`, `validate-review`, `review-session*`,
-`review-form`, `employee-reviews-panel`, `team-overview-client`, and others).
-`e2e/employee-reviews.spec.ts` covers create, edit, cancel, validation,
-duplicate prevention, reset, reload, leaving the manager area, not-found
-routes, keyboard use, document structure and the 375, 768 and 1280 px layouts.
-Because a reload or `page.goto` discards the session, those tests use
-`page.goto` only to start and then move with clicks.
+A menu or dialog that stays open inside a hidden page keeps the body inert
+(`pointer-events: none`). Close menus when an action starts; do not hold them
+open while a request runs.
+
+Tests for this feature sit next to the code (`actions`, `queries`, `mappers`,
+`review-rules`, `review-history`, `validate-review`, `review-form`,
+`employee-reviews-panel`, `team-overview-client`, `sections`, and others), and
+`src/lib/security-guards.test.ts` checks the rules above. Three further layers
+run against the local Supabase stack:
+
+- `supabase/tests/database/` (pgTAP, `npm run test:db`): grants, RLS, constraints
+  and triggers, directly in SQL.
+- `tests/integration/` (Vitest, `npm run test:integration`): the same rules as a
+  real client sees them over PostgREST and Auth, plus seed-versus-fixture parity.
+- `e2e/` (Playwright, `npm run test:e2e`): the production build with real
+  sign-in. `review-lifecycle.spec.ts` and `employee-dashboard-states.spec.ts`
+  write data or create a temporary login, run one at a time after the read-only
+  specs, and clean up after themselves (see "Temporary test logins" in
+  `docs/supabase.md`).
+
+### Employee dashboard (`/employee`)
+
+The employee's own view of their reviews: overview cards, a score-history chart,
+criterion-level performance and a manager-feedback timeline.
+
+- **Own data only, by construction.** `getMyReviews()` and `getMyEmployee()` take
+  no argument. They read who is asking from the session, require the `employee`
+  role, and filter on that id. RLS enforces the same rule independently. The page
+  and `MyPerformance` read no route or search parameter, and no query that takes
+  an employee id is used (`security-guards.test.ts` checks both).
+- **Pure view-models.** `performance-history.ts` (month-by-month history,
+  criterion statistics, neutral changes) and `score-chart-geometry.ts` (scales
+  and gap-aware line segments) have no React and no I/O.
+- **Missing months are never zeros.** A month without a review has `null`
+  scores, is skipped by every average, breaks the chart line, and is labelled
+  "No review" (or "Pending" for the current period) in the chart, the table, the
+  criterion strips and the timeline. A change is only shown against the
+  *previous calendar month*; across a gap the page says "No comparison: <month>
+  has no review." Changes are plain signed numbers: the project defines no score
+  bands, so nothing is called good or bad.
+- **No chart library.** The chart is server-rendered SVG with `role="img"`, a
+  title and description, and a real table of the same data in a `<details>`. On
+  narrow screens it scrolls inside its own named, keyboard-focusable region
+  instead of shrinking its labels.
+- **Generic "Manager feedback" label.** RLS lets an employee read only their own
+  `employees` row, so the manager's name is not available and RLS was not widened
+  to expose it.
+- **Shared timeline.** `ReviewTimeline` takes `audience="manager" | "employee"`.
+  The employee variant renders no link or button at all.
 
 ## Authorization hierarchy
 

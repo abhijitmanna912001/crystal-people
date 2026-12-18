@@ -1,12 +1,15 @@
 "use client";
 
-import { CircleAlertIcon, EyeIcon, EyeOffIcon, InfoIcon } from "lucide-react";
-import { useId, useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { CircleAlertIcon, EyeIcon, EyeOffIcon } from "lucide-react";
+import { unstable_rethrow } from "next/navigation";
+import { useId, useRef, useState, useTransition, type ChangeEvent, type FormEvent } from "react";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
+import { signIn } from "./actions";
+import { SERVICE_UNAVAILABLE_MESSAGE } from "./auth-messages";
 import {
   validateEmail,
   validateLogin,
@@ -14,13 +17,14 @@ import {
   type LoginErrors,
 } from "./validate-login";
 
-export const DEMO_NOTICE =
-  "Demo only. Real sign-in isn't available yet, so no account was checked and you are not signed in. Use a demo link below to explore.";
-
 /**
- * Demo sign-in form. It validates input and says plainly that nothing is
- * checked. Credentials live only in this component's state: they are never
- * sent, logged or stored.
+ * The sign-in form. It checks the input in the browser for quick feedback, then
+ * sends the email and password to the `signIn` Server Action, which checks them
+ * again (the browser is never trusted) and asks Supabase Auth. On success the
+ * action redirects to the user's own area; only a failure comes back here.
+ *
+ * Credentials live only in this component's state and in the one action call.
+ * They are never logged, stored or put in a URL.
  *
  * The inputs deliberately have no `name`, and the form has no `action`. If the
  * form were submitted natively before hydration, the browser would still not
@@ -40,20 +44,39 @@ export function LoginForm() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [errors, setErrors] = useState<LoginErrors>({});
-  const [demoNotice, setDemoNotice] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+  const [pending, startTransition] = useTransition();
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (pending) return;
 
     const found = validateLogin({ email, password });
     setErrors(found);
+    setServerError(null);
 
     if (found.email || found.password) {
-      setDemoNotice(false);
       (found.email ? emailRef : passwordRef).current?.focus();
       return;
     }
-    setDemoNotice(true);
+
+    startTransition(async () => {
+      try {
+        const result = await signIn({ email, password });
+        setServerError(result.message);
+      } catch (error) {
+        // Success never returns a value: the action REDIRECTS, and Next.js
+        // delivers that to the caller as a rejection with its redirect error.
+        // Let it through so the framework can navigate. Without this, every
+        // successful sign-in would flash an error and clear the password first.
+        unstable_rethrow(error);
+        // Anything else means the request itself failed (offline, server down).
+        setServerError(SERVICE_UNAVAILABLE_MESSAGE);
+      }
+      // A wrong password is retyped, never kept around.
+      setPassword("");
+      passwordRef.current?.focus();
+    });
   }
 
   // Once a field shows an error, re-check it as the user types so the message
@@ -73,7 +96,12 @@ export function LoginForm() {
   }
 
   return (
-    <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-5">
+    <form
+      noValidate
+      onSubmit={handleSubmit}
+      aria-busy={pending ? true : undefined}
+      className="flex flex-col gap-5"
+    >
       <div className="flex flex-col gap-2">
         <Label htmlFor={emailId}>Email</Label>
         <Input
@@ -84,6 +112,7 @@ export function LoginForm() {
           autoComplete="username"
           placeholder="you@company.com"
           value={email}
+          readOnly={pending}
           onChange={handleEmailChange}
           aria-invalid={errors.email ? true : undefined}
           aria-describedby={errors.email ? emailErrorId : undefined}
@@ -101,6 +130,7 @@ export function LoginForm() {
             type={showPassword ? "text" : "password"}
             autoComplete="current-password"
             value={password}
+            readOnly={pending}
             onChange={handlePasswordChange}
             aria-invalid={errors.password ? true : undefined}
             aria-describedby={errors.password ? passwordErrorId : undefined}
@@ -125,16 +155,16 @@ export function LoginForm() {
         <FieldError id={passwordErrorId} message={errors.password} />
       </div>
 
-      <Button type="submit" size="lg" className="w-full">
-        Sign in
+      <Button type="submit" size="lg" disabled={pending} className="w-full">
+        {pending ? "Signing in…" : "Sign in"}
       </Button>
 
       {/* Always in the DOM so screen readers announce the text when it appears. */}
       <div role="status" aria-live="polite">
-        {demoNotice ? (
-          <p className="flex items-start gap-2 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">
-            <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{DEMO_NOTICE}</span>
+        {serverError ? (
+          <p className="flex items-start gap-2 rounded-lg bg-destructive/10 px-3 py-2.5 text-sm text-destructive">
+            <CircleAlertIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{serverError}</span>
           </p>
         ) : null}
       </div>

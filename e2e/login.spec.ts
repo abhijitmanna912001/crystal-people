@@ -1,12 +1,12 @@
 import type { Page } from "@playwright/test";
 
 import { expect, test } from "./fixtures";
+import { ACCOUNTS, DEMO_PASSWORD, storageStatePath } from "./support/accounts";
 
-// The login screen is UI only: it validates input and explains that real
-// sign-in is not built yet. These tests run against the production build.
-
+// The login screen against the real local Supabase stack. Anonymous tests use
+// a fresh browser context. Only a handful of tests actually sign in: the local
+// auth rate limit is 30 sign-ins per 5 minutes per IP.
 const BRAND_LINE = "Lightweight employee performance management.";
-const DEMO_NOTICE_TEXT = /Demo only\. Real sign-in isn't available yet/;
 
 // Wait until the client has hydrated, so a click is never handled by the
 // browser's native form behaviour instead of React.
@@ -22,16 +22,17 @@ async function hasHorizontalOverflow(page: Page) {
 }
 
 test.describe("login screen", () => {
-  test("renders the heading, labelled fields and demo hint", async ({ page }) => {
+  test("renders the heading, labelled fields and demo notice", async ({ page }) => {
     await openLogin(page);
 
     await expect(page).toHaveTitle("Sign in · Crystal People");
     await expect(page.getByRole("heading", { level: 1, name: "Welcome back" })).toBeVisible();
     await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
     await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-    await expect(page.getByText("This is a demo. The form does not sign anyone in.")).toBeVisible();
-    await expect(page.getByRole("note")).toContainText("Synthetic demo data");
+    await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+    await expect(
+      page.getByText("This is a demo environment. It only holds synthetic data."),
+    ).toBeVisible();
   });
 
   test("an empty submit shows errors, focuses email and leaves the URL alone", async ({
@@ -39,14 +40,13 @@ test.describe("login screen", () => {
   }) => {
     await openLogin(page);
 
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
     await expect(page.getByText("Enter your email address.")).toBeVisible();
     await expect(page.getByText("Enter your password.")).toBeVisible();
     await expect(page.getByLabel("Email", { exact: true })).toBeFocused();
     await expect(page.getByLabel("Email", { exact: true })).toHaveAttribute("aria-invalid", "true");
     await expect(page.getByLabel("Email", { exact: true })).toHaveAccessibleDescription("Enter your email address.");
-    await expect(page.getByText(DEMO_NOTICE_TEXT)).toBeHidden();
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe("/login");
   });
 
@@ -55,7 +55,7 @@ test.describe("login screen", () => {
 
     await page.getByLabel("Email", { exact: true }).fill("not-an-email");
     await page.getByLabel("Password", { exact: true }).fill("secret");
-    await page.getByRole("button", { name: "Sign in" }).click();
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
     await expect(page.getByText("Enter a valid email address.")).toBeVisible();
     await expect(page.getByLabel("Email", { exact: true })).toBeFocused();
@@ -92,9 +92,9 @@ test.describe("login screen", () => {
       page.getByLabel("Email", { exact: true }),
       page.getByLabel("Password", { exact: true }),
       page.getByRole("button", { name: "Show password" }),
-      page.getByRole("button", { name: "Sign in" }),
-      page.getByRole("link", { name: "Continue as Manager" }),
-      page.getByRole("link", { name: "Continue as Employee" }),
+      page.getByRole("button", { name: "Sign in", exact: true }),
+      page.getByRole("button", { name: "Continue as Manager" }),
+      page.getByRole("button", { name: "Continue as Employee" }),
     ];
     for (const target of order) {
       await page.keyboard.press("Tab");
@@ -102,85 +102,113 @@ test.describe("login screen", () => {
     }
   });
 
-  test("submitting with Enter shows the demo notice and sends nothing", async ({ page }) => {
+  test("a wrong password shows one generic message and leaks nothing", async ({ page }) => {
     await openLogin(page);
 
-    const requests: { method: string; url: string; body: string | null }[] = [];
-    page.on("request", (request) => {
-      requests.push({
-        method: request.method(),
-        url: request.url(),
-        body: request.postData(),
-      });
-    });
-
-    await page.getByLabel("Email", { exact: true }).fill("marcus.hale@example.com");
+    await page.getByLabel("Email", { exact: true }).fill(ACCOUNTS.manager.email);
     await page.getByLabel("Password", { exact: true }).fill("super-secret-pw");
     await page.getByLabel("Password", { exact: true }).press("Enter");
 
-    await expect(page.getByRole("status")).toContainText(DEMO_NOTICE_TEXT);
+    await expect(page.getByRole("status").filter({ hasText: "Incorrect email or password." })).toBeVisible();
     await expect(page).toHaveURL(/\/login$/);
     expect(page.url()).not.toContain("super-secret-pw");
-    expect(page.url()).not.toContain("?");
 
-    // Give any stray request a moment to appear before asserting.
-    await page.waitForTimeout(300);
-    expect(requests.filter((r) => r.method !== "GET")).toEqual([]);
-    expect(requests.filter((r) => /\/(api|auth)\b|supabase/i.test(r.url))).toEqual([]);
-    expect(
-      requests.filter(
-        (r) => r.url.includes("super-secret-pw") || r.body?.includes("super-secret-pw"),
-      ),
-    ).toEqual([]);
-
-    // Not persisted either.
+    // The attempted password is not stored anywhere in the browser.
     const stored = await page.evaluate(() => ({
       local: JSON.stringify(localStorage),
       session: JSON.stringify(sessionStorage),
       cookie: document.cookie,
     }));
     expect(JSON.stringify(stored)).not.toContain("super-secret-pw");
-    expect(stored.cookie).toBe("");
+    // And no session cookie was issued.
+    const cookies = await page.context().cookies();
+    expect(cookies.filter((c) => c.name.startsWith("sb-"))).toEqual([]);
   });
 
-  test("Continue as Manager navigates to /manager", async ({ page }) => {
+  test("an unknown email gets the very same message as a wrong password", async ({ page }) => {
     await openLogin(page);
 
-    await page.getByRole("link", { name: "Continue as Manager" }).click();
+    await page.getByLabel("Email", { exact: true }).fill("nobody@example.com");
+    await page.getByLabel("Password", { exact: true }).fill("whatever-123");
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    await expect(page.getByRole("status").filter({ hasText: "Incorrect email or password." })).toBeVisible();
+  });
+
+  test("the form signs the manager in and lands on the manager overview", async ({ page }) => {
+    await openLogin(page);
+
+    await page.getByLabel("Email", { exact: true }).fill(ACCOUNTS.manager.email);
+    await page.getByLabel("Password", { exact: true }).fill(DEMO_PASSWORD);
+    await page.getByRole("button", { name: "Sign in", exact: true }).click();
+
+    await expect(page).toHaveURL(/\/manager$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
+    // The password never appears in the URL.
+    expect(page.url()).not.toContain(DEMO_PASSWORD);
+  });
+
+  test("Continue as Manager signs in and navigates to /manager", async ({ page }) => {
+    await openLogin(page);
+
+    await page.getByRole("button", { name: "Continue as Manager" }).click();
 
     await expect(page).toHaveURL(/\/manager$/);
     await expect(page.getByRole("heading", { level: 1, name: "Overview" })).toBeVisible();
   });
 
-  test("Continue as Employee navigates to /employee", async ({ page }) => {
+  test("Continue as Employee signs in and navigates to /employee", async ({ page }) => {
     await openLogin(page);
 
-    await page.getByRole("link", { name: "Continue as Employee" }).click();
+    await page.getByRole("button", { name: "Continue as Employee" }).click();
 
     await expect(page).toHaveURL(/\/employee$/);
     await expect(page.getByRole("heading", { level: 1, name: "My Performance" })).toBeVisible();
   });
 
-  test("the demo links are plain links outside the form", async ({ page }) => {
+  test("the demo buttons are submit buttons in their own form, outside the login form", async ({
+    page,
+  }) => {
     await openLogin(page);
 
-    await expect(page.locator("form a")).toHaveCount(0);
-    await expect(page.getByRole("link", { name: "Continue as Manager" })).toHaveAttribute(
-      "href",
-      "/manager",
+    const manager = page.getByRole("button", { name: "Continue as Manager" });
+    await expect(manager).toHaveAttribute("type", "submit");
+    await expect(manager).toHaveAttribute("value", "manager");
+    await expect(page.getByRole("button", { name: "Continue as Employee" })).toHaveAttribute(
+      "value",
+      "employee",
     );
-    await expect(page.getByRole("link", { name: "Continue as Employee" })).toHaveAttribute(
-      "href",
-      "/employee",
-    );
+    // Neither the password nor any account is in the page markup.
+    const html = await page.content();
+    expect(html).not.toContain(DEMO_PASSWORD);
+    await expect(page.locator("form").filter({ has: page.getByLabel("Email", { exact: true }) }))
+      .not.toContainText("Continue as");
+  });
+
+  test("an already signed-in manager visiting /login is sent to /manager", async ({ browser }) => {
+    const context = await browser.newContext({ storageState: storageStatePath("manager") });
+    const page = await context.newPage();
+    await page.goto("/login");
+    await expect(page).toHaveURL(/\/manager$/);
+    await context.close();
+  });
+
+  test("an already signed-in employee visiting /login is sent to /employee", async ({
+    browser,
+  }) => {
+    const context = await browser.newContext({ storageState: storageStatePath("employee") });
+    const page = await context.newPage();
+    await page.goto("/login");
+    await expect(page).toHaveURL(/\/employee$/);
+    await context.close();
   });
 });
 
 test.describe("responsive layout", () => {
-  // Same check at every width: the demo links stay stacked, inside the card,
+  // Same check at every width: the demo buttons stay stacked, inside the card,
   // full width and at least 44px tall (guards against flex sizing regressions).
   for (const width of [375, 768, 1280]) {
-    test.describe(`demo links at ${width}px`, () => {
+    test.describe(`demo buttons at ${width}px`, () => {
       test.use({ viewport: { width, height: 900 } });
 
       test("are full-width, tall enough and inside the card", async ({ page }) => {
@@ -189,9 +217,9 @@ test.describe("responsive layout", () => {
         const card = await page
           .getByRole("region", { name: "Welcome back" })
           .boundingBox();
-        const manager = await page.getByRole("link", { name: "Continue as Manager" }).boundingBox();
+        const manager = await page.getByRole("button", { name: "Continue as Manager" }).boundingBox();
         const employee = await page
-          .getByRole("link", { name: "Continue as Employee" })
+          .getByRole("button", { name: "Continue as Employee" })
           .boundingBox();
         if (!card || !manager || !employee) throw new Error("Missing layout boxes");
 
@@ -214,9 +242,9 @@ test.describe("responsive layout", () => {
       expect(await hasHorizontalOverflow(page)).toBe(false);
       await expect(page.getByLabel("Email", { exact: true })).toBeVisible();
       await expect(page.getByLabel("Password", { exact: true })).toBeVisible();
-      await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Continue as Manager" })).toBeVisible();
-      await expect(page.getByRole("link", { name: "Continue as Employee" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue as Manager" })).toBeVisible();
+      await expect(page.getByRole("button", { name: "Continue as Employee" })).toBeVisible();
       await expect(page.getByText(BRAND_LINE)).toBeHidden();
       // The brand shows once, in the card (the panel copy is hidden).
       await expect(
@@ -224,12 +252,12 @@ test.describe("responsive layout", () => {
       ).toHaveCount(1);
     });
 
-    test("stacks the demo links", async ({ page }) => {
+    test("stacks the demo buttons", async ({ page }) => {
       await openLogin(page);
 
-      const manager = await page.getByRole("link", { name: "Continue as Manager" }).boundingBox();
+      const manager = await page.getByRole("button", { name: "Continue as Manager" }).boundingBox();
       const employee = await page
-        .getByRole("link", { name: "Continue as Employee" })
+        .getByRole("button", { name: "Continue as Employee" })
         .boundingBox();
       expect(manager && employee && employee.y > manager.y + manager.height - 1).toBe(true);
     });
@@ -237,7 +265,7 @@ test.describe("responsive layout", () => {
     test("errors do not cause overflow", async ({ page }) => {
       await openLogin(page);
 
-      await page.getByRole("button", { name: "Sign in" }).click();
+      await page.getByRole("button", { name: "Sign in", exact: true }).click();
 
       await expect(page.getByText("Enter your email address.")).toBeVisible();
       expect(await hasHorizontalOverflow(page)).toBe(false);

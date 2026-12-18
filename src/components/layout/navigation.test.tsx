@@ -94,10 +94,12 @@ describe("DesktopSidebar", () => {
     expect(nav).toHaveClass("hidden", "md:flex");
   });
 
-  it("labels the view as demo only", () => {
+  it("labels the area, without any demo-only wording", () => {
     render(<DesktopSidebar role="employee" />);
 
-    expect(screen.getByText("Employee view (demo only)")).toBeInTheDocument();
+    expect(screen.getByText("Employee view")).toBeInTheDocument();
+
+    expect(screen.queryByText(/demo only/i)).not.toBeInTheDocument();
   });
 
   it("contains the links for its role", () => {
@@ -129,7 +131,7 @@ describe("MobileNav", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
 
     const dialog = screen.getByRole("dialog", { name: "Navigation" });
-    expect(dialog).toHaveAccessibleDescription(/demo only/i);
+    expect(dialog).toHaveAccessibleDescription("Manager view. Choose a page.");
     const nav = within(dialog).getByRole("navigation", { name: "Mobile" });
     expect(within(nav).getByRole("link", { name: "Overview" })).toHaveAttribute(
       "aria-current",

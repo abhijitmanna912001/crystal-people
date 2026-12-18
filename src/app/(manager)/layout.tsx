@@ -1,20 +1,32 @@
-import type { ReactNode } from "react";
+import { Suspense, type ReactNode } from "react";
 
 import { AppShell } from "@/components/layout/app-shell";
-import { ReviewSessionProvider } from "@/features/reviews/review-session";
+import { UserMenuSkeleton } from "@/components/layout/user-menu-skeleton";
+import { PageSkeleton } from "@/components/shared/page-skeleton";
+import { CurrentUserMenu } from "@/features/auth/current-user-menu";
+import { RoleGuard } from "@/features/auth/role-guard";
 
-// Synchronous on purpose (see docs/folder-conventions.md). A route group adds
-// no URL segment, so the generated LayoutProps type would be keyed "/" here;
-// a plain children prop is clearer.
-//
-// The provider holds the demo's in-memory review changes. It starts empty on
-// the server and in the browser, reads no request data, and lives as long as
-// this layout stays mounted: navigating within the manager area keeps it,
-// a reload or switching to the employee view resets it.
+// Synchronous on purpose (see docs/folder-conventions.md): nothing here reads
+// cookies, headers or params, so the shell stays in the static prerender. The
+// two things that DO depend on the signed-in user stream in behind <Suspense>:
+//   - the user menu, which shows who is signed in;
+//   - the RoleGuard, which only lets a manager see the page. The page content
+//     (children) is not produced until the guard has passed.
+// A route group adds no URL segment, so the generated LayoutProps type would be
+// keyed "/" here; a plain children prop is clearer.
 export default function ManagerLayout({ children }: { children: ReactNode }) {
   return (
-    <AppShell role="manager">
-      <ReviewSessionProvider>{children}</ReviewSessionProvider>
+    <AppShell
+      role="manager"
+      userMenu={
+        <Suspense fallback={<UserMenuSkeleton />}>
+          <CurrentUserMenu />
+        </Suspense>
+      }
+    >
+      <Suspense fallback={<PageSkeleton />}>
+        <RoleGuard role="manager">{children}</RoleGuard>
+      </Suspense>
     </AppShell>
   );
 }

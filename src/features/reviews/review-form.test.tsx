@@ -1,41 +1,41 @@
-import { Activity, useState, type ReactNode } from "react";
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Activity, type ReactNode } from "react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-const { push } = vi.hoisted(() => ({ push: vi.fn() }));
+const mocks = vi.hoisted(() => ({ saveReview: vi.fn() }));
+
 vi.mock("next/link", () => import("@/test/next-link-mock"));
-vi.mock("next/navigation", () => ({
-  useRouter: () => ({ push }),
-  usePathname: () => null,
-}));
+vi.mock("@/features/reviews/actions", () => ({ saveReview: mocks.saveReview }));
 
-import { getReviewsForEmployee } from "@/features/reviews/mock-data";
+import { getReviewsForEmployee } from "@/test/fixtures/reviews";
+import { RedirectCatcher, makeRedirectError } from "@/test/redirect-harness";
 import type { MonthKey, Review } from "@/types/performance";
 
 import { ReviewForm } from "./review-form";
-import { Controls, makeReview, withSession } from "./review-session-test-utils";
-import { useReviewSession } from "./review-session";
+import { SAVE_MESSAGES, saveFailure } from "./review-save";
 
-beforeEach(() => {
-  push.mockClear();
-});
+// See login-form.test.tsx: a request left hanging would block later tests.
+const hanging: (() => void)[] = [];
 
-/** Shows what the session holds, so tests can check what a save wrote. */
-function SessionProbe() {
-  const { overlayReviews, lastSaved } = useReviewSession();
-  return (
-    <>
-      <output data-testid="count">{overlayReviews.length}</output>
-      <output data-testid="overlay">{JSON.stringify(overlayReviews)}</output>
-      <output data-testid="saved">{JSON.stringify(lastSaved)}</output>
-    </>
-  );
+function pendingSave() {
+  let finish!: (value: unknown) => void;
+  mocks.saveReview.mockReturnValue(new Promise((resolve) => (finish = resolve)));
+  hanging.push(() => finish(saveFailure("unavailable")));
+  return (value: unknown) => act(async () => finish(value));
 }
 
-const overlay = (): Review[] => JSON.parse(screen.getByTestId("overlay").textContent ?? "[]");
-const saved = () => JSON.parse(screen.getByTestId("saved").textContent ?? "null");
-const count = () => Number(screen.getByTestId("count").textContent);
+beforeEach(() => {
+  mocks.saveReview.mockReset();
+  mocks.saveReview.mockResolvedValue(saveFailure("unavailable"));
+});
 
+afterEach(async () => {
+  await act(async () => {
+    for (const finish of hanging.splice(0)) finish();
+  });
+});
+
+// The synthetic data is only a convenient fixture for "the review the server found".
 function baseReview(employeeId: string, month: MonthKey) {
   const review = getReviewsForEmployee(employeeId).find((item) => item.month === month);
   if (!review) throw new Error(`No ${employeeId} review for ${month}`);
@@ -49,20 +49,13 @@ type FormOptions = {
   base?: Review | null;
 };
 
-function form({ employeeId = "emp-013", employeeName = "Mateo Silva", month = "2026-12", base = null }: FormOptions = {}) {
+function form({
+  employeeId = "emp-013",
+  employeeName = "Mateo Silva",
+  month = "2026-12",
+  base = null,
+}: FormOptions = {}) {
   return <ReviewForm employeeId={employeeId} employeeName={employeeName} month={month} baseReview={base} />;
-}
-
-function renderForm(options: FormOptions = {}, extra: ReactNode = null) {
-  return render(
-    withSession(
-      <>
-        <SessionProbe />
-        {extra}
-        {form(options)}
-      </>,
-    ),
-  );
 }
 
 const group = (name: string) => screen.getByRole("radiogroup", { name });
@@ -81,9 +74,16 @@ function type(text: string) {
   fireEvent.change(feedback(), { target: { value: text } });
 }
 
+/** Fills the form validly and presses save. */
+function fillAndSave(scores: [string, string, string] = ["4", "3", "5"], text = "Good month.") {
+  pick(scores);
+  type(text);
+  fireEvent.click(submit());
+}
+
 describe("ReviewForm in create mode", () => {
   it("shows the heading, a read-only month and three empty score groups", () => {
-    renderForm();
+    render(form());
 
     expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
     expect(screen.getByText("Mateo Silva · December 2026")).toBeInTheDocument();
@@ -91,7 +91,6 @@ describe("ReviewForm in create mode", () => {
     // The month is text, not a control: it can not be changed or mistyped.
     expect(screen.queryByRole("textbox", { name: /month/i })).not.toBeInTheDocument();
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-
     for (const name of ["Output Quality", "Attendance", "Teamwork"]) {
       expect(within(group(name)).getAllByRole("radio")).toHaveLength(5);
       expect(within(group(name)).queryByRole("radio", { checked: true })).not.toBeInTheDocument();
@@ -101,7 +100,7 @@ describe("ReviewForm in create mode", () => {
   });
 
   it("uses native radio inputs inside fieldsets with legends", () => {
-    const { container } = renderForm();
+    const { container } = render(form());
 
     const fieldsets = container.querySelectorAll("fieldset");
     expect(fieldsets).toHaveLength(3);
@@ -118,16 +117,15 @@ describe("ReviewForm in create mode", () => {
     expect(new Set(names).size).toBe(3);
   });
 
-  it("says the changes are temporary and in memory only", () => {
-    renderForm();
+  it("no longer says that changes are temporary or kept in memory", () => {
+    render(form());
 
-    const notice = screen.getByText(/Demo only: saved changes are kept in this app's in-memory state/);
-    expect(notice).toHaveTextContent("not stored in a database or in your browser");
-    expect(notice).toHaveTextContent("lost when you reload the page or leave the manager area");
+    expect(screen.queryByText(/Demo only: saved changes are kept/)).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent(/in-memory|not stored in a database/i);
   });
 
   it("has a Cancel link back to the employee page", () => {
-    renderForm();
+    render(form());
 
     expect(screen.getByRole("link", { name: "Cancel" })).toHaveAttribute(
       "href",
@@ -136,7 +134,7 @@ describe("ReviewForm in create mode", () => {
   });
 
   it("shows the feedback counter and its limit", () => {
-    renderForm();
+    render(form());
 
     expect(screen.getByText("0 / 1,000 characters")).toBeInTheDocument();
     type("  hello  ");
@@ -145,9 +143,9 @@ describe("ReviewForm in create mode", () => {
 });
 
 describe("ReviewForm in edit mode", () => {
-  it("opens with the existing scores and feedback", () => {
+  it("opens with the existing scores and feedback from the server", () => {
     const base = baseReview("emp-001", "2026-12");
-    renderForm({ employeeId: "emp-001", employeeName: "Amara Okafor", base });
+    render(form({ employeeId: "emp-001", employeeName: "Amara Okafor", base }));
 
     expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
     expect(radio("Output Quality", "5")).toBeChecked();
@@ -156,50 +154,11 @@ describe("ReviewForm in edit mode", () => {
     expect(feedback()).toHaveValue(base.feedback);
     expect(submit()).toHaveTextContent("Save changes");
   });
-
-  it("prefers a review changed earlier in this session over the synthetic one", () => {
-    const base = baseReview("emp-001", "2026-12");
-    const earlier = { ...base, scores: { outputQuality: 2, attendance: 3, teamwork: 4 } as const, feedback: "Changed earlier." };
-    render(
-      withSession(
-        <>
-          <Controls actions={{ "save earlier": (s) => s.saveReview(earlier, "edited") }} />
-          <ReopenableForm options={{ employeeId: "emp-001", employeeName: "Amara Okafor", base }} />
-        </>,
-      ),
-    );
-    fireEvent.click(screen.getByRole("button", { name: "save earlier" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "close form" }));
-    fireEvent.click(screen.getByRole("button", { name: "open form" }));
-
-    expect(radio("Output Quality", "2")).toBeChecked();
-    expect(radio("Teamwork", "4")).toBeChecked();
-    expect(feedback()).toHaveValue("Changed earlier.");
-    expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
-  });
 });
-
-/** Lets a test unmount and mount a fresh form inside the same session. */
-function ReopenableForm({ options }: { options: FormOptions }) {
-  const [open, setOpen] = useState(true);
-  return (
-    <>
-      <button type="button" onClick={() => setOpen(false)}>
-        close form
-      </button>
-      <button type="button" onClick={() => setOpen(true)}>
-        open form
-      </button>
-      {open ? form(options) : null}
-    </>
-  );
-}
-
 
 describe("ReviewForm validation", () => {
   it("shows an error summary and an error on every empty field, saving nothing", () => {
-    renderForm();
+    render(form());
 
     fireEvent.click(submit());
 
@@ -219,12 +178,11 @@ describe("ReviewForm validation", () => {
     );
     expect(feedback()).toHaveAttribute("aria-invalid", "true");
     expect(feedback()).toHaveAccessibleDescription(/Enter feedback for this review\./);
-    expect(push).not.toHaveBeenCalled();
-    expect(count()).toBe(0);
+    expect(mocks.saveReview).not.toHaveBeenCalled();
   });
 
   it("moves focus to the first invalid field", () => {
-    renderForm();
+    render(form());
 
     fireEvent.click(submit());
 
@@ -232,7 +190,7 @@ describe("ReviewForm validation", () => {
   });
 
   it("focuses the feedback box when only the feedback is invalid", () => {
-    renderForm();
+    render(form());
     pick(["3", "3", "3"]);
 
     fireEvent.click(submit());
@@ -242,7 +200,7 @@ describe("ReviewForm validation", () => {
   });
 
   it("focuses the matching field when a summary link is clicked", () => {
-    renderForm();
+    render(form());
     fireEvent.click(submit());
 
     fireEvent.click(screen.getByRole("link", { name: "Choose a score from 1 to 5 for Teamwork." }));
@@ -250,43 +208,42 @@ describe("ReviewForm validation", () => {
     expect(radio("Teamwork", "1")).toHaveFocus();
   });
 
-  it("rejects whitespace-only feedback", () => {
-    renderForm();
+  it("rejects whitespace-only feedback without calling the server", () => {
+    render(form());
     pick(["3", "3", "3"]);
     type("   \n  ");
 
     fireEvent.click(submit());
 
     expect(screen.getAllByText("Enter feedback for this review.").length).toBeGreaterThan(0);
-    expect(push).not.toHaveBeenCalled();
+    expect(mocks.saveReview).not.toHaveBeenCalled();
   });
 
   it("rejects feedback over 1,000 characters and shows the counter in the error state", () => {
-    renderForm();
+    render(form());
     pick(["3", "3", "3"]);
     type("a".repeat(1001));
-
     expect(screen.getByText("1,001 / 1,000 characters").className).toContain("text-destructive");
+
     fireEvent.click(submit());
 
     expect(screen.getAllByText("Feedback must be 1,000 characters or fewer.").length).toBeGreaterThan(0);
-    expect(push).not.toHaveBeenCalled();
-    expect(count()).toBe(0);
+    expect(mocks.saveReview).not.toHaveBeenCalled();
   });
 
-  it("accepts exactly 1,000 characters", () => {
-    renderForm();
+  it("accepts exactly 1,000 characters", async () => {
+    render(form());
     pick(["3", "3", "3"]);
     type("a".repeat(1000));
 
     fireEvent.click(submit());
 
-    expect(count()).toBe(1);
-    expect(overlay()[0].feedback).toHaveLength(1000);
+    await waitFor(() => expect(mocks.saveReview).toHaveBeenCalledTimes(1));
+    expect(mocks.saveReview.mock.calls[0][0].values.feedback).toHaveLength(1000);
   });
 
   it("clears each error as soon as its field is fixed", () => {
-    renderForm();
+    render(form());
     fireEvent.click(submit());
 
     fireEvent.click(radio("Attendance", "4"));
@@ -301,7 +258,7 @@ describe("ReviewForm validation", () => {
   });
 
   it("does not show errors before the first submit", () => {
-    renderForm();
+    render(form());
 
     type("   ");
 
@@ -309,164 +266,214 @@ describe("ReviewForm validation", () => {
   });
 });
 
-describe("ReviewForm saving a new review", () => {
-  it("stores one review in the session, with the deterministic id and trimmed feedback", () => {
-    renderForm();
-    pick(["4", "3", "5"]);
-    type("  Steady month.  ");
+describe("ReviewForm saving", () => {
+  it("sends the server the mode, employee, month and the typed values, and nothing else", async () => {
+    render(form());
 
-    fireEvent.click(submit());
+    fillAndSave(["4", "3", "5"], "  Good month.  ");
 
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toEqual({
-      id: "rev-emp-013-2026-12",
+    await waitFor(() => expect(mocks.saveReview).toHaveBeenCalledTimes(1));
+    expect(mocks.saveReview).toHaveBeenCalledWith({
+      mode: "create",
       employeeId: "emp-013",
       month: "2026-12",
-      scores: { outputQuality: 4, attendance: 3, teamwork: 5 },
-      feedback: "Steady month.",
+      values: { outputQuality: "4", attendance: "3", teamwork: "5", feedback: "  Good month.  " },
     });
-    expect(saved()).toEqual({ employeeId: "emp-013", month: "2026-12", mode: "created" });
   });
 
-  it("returns to the employee page and locks the button so a second click saves nothing more", () => {
-    renderForm();
-    pick(["4", "3", "5"]);
-    type("Steady month.");
+  it("never sends a user, role or reviewer: who is saving is decided on the server", async () => {
+    render(form());
 
-    fireEvent.click(submit());
+    fillAndSave();
 
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(push).toHaveBeenCalledWith("/manager/employees/emp-013");
-    expect(submit()).toBeDisabled();
-    expect(submit()).toHaveTextContent("Saving…");
-
-    fireEvent.submit(screen.getByRole("form", { name: "Monthly review form" }));
-    expect(push).toHaveBeenCalledTimes(1);
-    expect(count()).toBe(1);
+    await waitFor(() => expect(mocks.saveReview).toHaveBeenCalled());
+    const sent = mocks.saveReview.mock.calls[0][0];
+    expect(Object.keys(sent).sort()).toEqual(["employeeId", "mode", "month", "values"]);
+    expect(Object.keys(sent.values).sort()).toEqual(["attendance", "feedback", "outputQuality", "teamwork"]);
+    expect(JSON.stringify(sent)).not.toMatch(/reviewer|role|manager|user/i);
   });
 
-  it("keeps the heading as Create until the page has left, even though the session now holds the review", () => {
-    renderForm();
-    pick(["4", "3", "5"]);
-    type("Steady month.");
+  it("sends mode edit for a month that already has a review", async () => {
+    render(form({ employeeId: "emp-001", employeeName: "Amara Okafor", base: baseReview("emp-001", "2026-12") }));
 
+    fireEvent.click(radio("Output Quality", "2"));
     fireEvent.click(submit());
 
+    await waitFor(() => expect(mocks.saveReview).toHaveBeenCalledTimes(1));
+    expect(mocks.saveReview.mock.calls[0][0]).toMatchObject({
+      mode: "edit",
+      employeeId: "emp-001",
+      month: "2026-12",
+      values: { outputQuality: "2" },
+    });
+  });
+
+  it("shows progress, locks the button and ignores a second submit while the request runs", async () => {
+    const finish = pendingSave();
+    const { container } = render(form());
+
+    fillAndSave();
+
+    const busy = await screen.findByRole("button", { name: "Saving…" });
+    expect(busy).toBeDisabled();
+    expect(container.querySelector("form")).toHaveAttribute("aria-busy", "true");
+    fireEvent.submit(container.querySelector("form") as HTMLFormElement);
+    expect(mocks.saveReview).toHaveBeenCalledTimes(1);
+
+    await finish(saveFailure("unavailable"));
+    await waitFor(() => expect(submit()).toBeEnabled());
+  });
+
+  it("keeps the heading as Create while a new review is being saved", async () => {
+    pendingSave();
+    render(form());
+
+    fillAndSave();
+
+    await screen.findByRole("button", { name: "Saving…" });
     expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
-  });
-
-  it("creates a review for a month that was missing", () => {
-    renderForm({ employeeId: "emp-017", employeeName: "Quentin Dubois", month: "2026-02" });
-    pick(["2", "2", "3"]);
-    type("Late review.");
-
-    fireEvent.click(submit());
-
-    expect(overlay()[0]).toMatchObject({ id: "rev-emp-017-2026-02", month: "2026-02" });
-    expect(push).toHaveBeenCalledWith("/manager/employees/emp-017");
   });
 });
 
-describe("ReviewForm saving an edit", () => {
-  it("keeps the review id, employee and month, and replaces scores and feedback", () => {
-    const base = baseReview("emp-001", "2026-12");
-    renderForm({ employeeId: "emp-001", employeeName: "Amara Okafor", base });
-    fireEvent.click(radio("Output Quality", "2"));
-    type("Edited feedback.");
+describe("ReviewForm when the save succeeds (the action redirects)", () => {
+  // Next.js REJECTS the action's promise with a redirect error and lets its
+  // RedirectBoundary navigate. The form must not mistake that for a failure.
+  it("passes the redirect on to the framework and shows no error", async () => {
+    const redirectError = makeRedirectError("/manager/employees/emp-013?saved=created&month=2026-12");
+    mocks.saveReview.mockRejectedValue(redirectError);
+    vi.spyOn(console, "error").mockImplementation(() => {}); // React logs a caught render error
+    const caught = vi.fn();
+    render(<RedirectCatcher onCaught={caught}>{form()}</RedirectCatcher>);
 
-    fireEvent.click(submit());
+    fillAndSave();
 
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toEqual({
-      id: base.id,
-      employeeId: "emp-001",
-      month: "2026-12",
-      scores: { outputQuality: 2, attendance: 5, teamwork: 5 },
-      feedback: "Edited feedback.",
-    });
-    expect(saved()).toEqual({ employeeId: "emp-001", month: "2026-12", mode: "edited" });
-    expect(push).toHaveBeenCalledWith("/manager/employees/emp-001");
+    await waitFor(() => expect(caught).toHaveBeenCalledWith(redirectError));
+    expect(screen.queryByText(SAVE_MESSAGES.unavailable)).not.toBeInTheDocument();
+  });
+});
+
+describe("ReviewForm when the save does not happen", () => {
+  it.each([
+    ["unauthenticated"],
+    ["forbidden"],
+    ["invalid-request"],
+    ["invalid-month"],
+    ["unavailable"],
+  ] as const)("shows the server's message for %s and lets the manager try again", async (kind) => {
+    mocks.saveReview.mockResolvedValue(saveFailure(kind));
+    render(form());
+
+    fillAndSave();
+
+    const status = await screen.findByText(SAVE_MESSAGES[kind]);
+    expect(status.closest("[role=status]")).not.toBeNull();
+    await waitFor(() => expect(submit()).toBeEnabled());
+    // What was typed is still there.
+    expect(radio("Output Quality", "4")).toBeChecked();
+    expect(feedback()).toHaveValue("Good month.");
   });
 
-  it("edits the session's review again without adding a second one", () => {
-    const base = baseReview("emp-001", "2026-12");
-    render(
-      withSession(
-        <>
-          <SessionProbe />
-          <ReopenableForm options={{ employeeId: "emp-001", employeeName: "Amara Okafor", base }} />
-        </>,
-      ),
+  it("shows a service message when the request itself fails (offline, server down)", async () => {
+    mocks.saveReview.mockRejectedValue(new Error("fetch failed"));
+    render(form());
+
+    fillAndSave();
+
+    expect(await screen.findByText(SAVE_MESSAGES.unavailable)).toBeInTheDocument();
+    await waitFor(() => expect(submit()).toBeEnabled());
+  });
+
+  it("shows the server's field errors, with a summary and focus, when it finds what the browser did not", async () => {
+    mocks.saveReview.mockResolvedValue(
+      saveFailure("invalid", { feedback: "Feedback must be 1,000 characters or fewer." }),
     );
-    fireEvent.click(radio("Output Quality", "1"));
-    fireEvent.click(submit());
-    fireEvent.click(screen.getByRole("button", { name: "close form" }));
-    fireEvent.click(screen.getByRole("button", { name: "open form" }));
-    expect(radio("Output Quality", "1")).toBeChecked();
+    render(form());
 
-    fireEvent.click(radio("Output Quality", "3"));
+    fillAndSave();
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Fix 1 problem before saving:");
+    expect(feedback()).toHaveAttribute("aria-invalid", "true");
+    await waitFor(() => expect(feedback()).toHaveFocus());
+  });
+
+  it("not-found on an edit tells the manager to go back", async () => {
+    mocks.saveReview.mockResolvedValue(saveFailure("not-found"));
+    render(form({ employeeId: "emp-001", employeeName: "Amara Okafor", base: baseReview("emp-001", "2026-12") }));
+
+    fireEvent.click(radio("Output Quality", "2"));
     fireEvent.click(submit());
 
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toMatchObject({ id: base.id, scores: { outputQuality: 3 } });
+    expect(await screen.findByText(/could not be found\. Go back to the employee page/)).toBeInTheDocument();
+  });
+
+  it("clears an old message as soon as the next attempt starts", async () => {
+    mocks.saveReview.mockResolvedValue(saveFailure("unavailable"));
+    render(form());
+    fillAndSave();
+    await screen.findByText(SAVE_MESSAGES.unavailable);
+    await waitFor(() => expect(submit()).toBeEnabled());
+
+    pendingSave();
+    fireEvent.click(submit());
+
+    await screen.findByRole("button", { name: "Saving…" });
+    expect(screen.queryByText(SAVE_MESSAGES.unavailable)).not.toBeInTheDocument();
   });
 });
 
 describe("ReviewForm duplicate prevention", () => {
-  it("turns into an edit instead of adding a second review when one appears while the form is open", () => {
-    renderForm(
-      {},
-      <Controls
-        actions={{
-          "add elsewhere": (s) =>
-            s.saveReview(makeReview({ employeeId: "emp-013", month: "2026-12", feedback: "Added elsewhere." }), "created"),
-        }}
-      />,
-    );
-    pick(["4", "4", "4"]);
-    type("My own feedback.");
-    fireEvent.click(screen.getByRole("button", { name: "add elsewhere" }));
-    expect(count()).toBe(1);
+  it("turns into an edit instead of adding a second review when one already exists", async () => {
+    mocks.saveReview.mockResolvedValue(saveFailure("duplicate"));
+    render(form());
 
-    fireEvent.click(submit());
+    fillAndSave(["4", "3", "5"], "My text.");
 
-    expect(count()).toBe(1);
-    expect(overlay()[0].feedback).toBe("Added elsewhere.");
-    expect(push).not.toHaveBeenCalled();
-    expect(screen.getByText(/already exists, so nothing was added twice/)).toBeInTheDocument();
+    const notice = await screen.findByText(/A review for December 2026 already exists, so nothing was added twice/);
+    expect(notice).toHaveTextContent("You are now editing that review: saving replaces its scores and feedback.");
     expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
+    await waitFor(() => expect(submit()).toBeEnabled());
     expect(submit()).toHaveTextContent("Save changes");
-    // What the manager typed is kept.
-    expect(feedback()).toHaveValue("My own feedback.");
+    // The manager's own values are kept.
+    expect(feedback()).toHaveValue("My text.");
+    expect(radio("Output Quality", "4")).toBeChecked();
+  });
 
+  it("then saves as an edit", async () => {
+    mocks.saveReview.mockResolvedValueOnce(saveFailure("duplicate"));
+    render(form());
+    fillAndSave();
+    await screen.findByText(/already exists/);
+    await waitFor(() => expect(submit()).toBeEnabled());
+
+    mocks.saveReview.mockResolvedValueOnce(saveFailure("unavailable"));
     fireEvent.click(submit());
 
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toMatchObject({
-      id: "rev-emp-013-2026-12",
-      feedback: "My own feedback.",
-    });
-    expect(saved().mode).toBe("edited");
-    expect(push).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(mocks.saveReview).toHaveBeenCalledTimes(2));
+    expect(mocks.saveReview.mock.calls[0][0].mode).toBe("create");
+    expect(mocks.saveReview.mock.calls[1][0].mode).toBe("edit");
   });
 });
 
 describe("ReviewForm when the route is hidden and shown again", () => {
-  function hiddenRoute() {
-    function Route({ visible }: { visible: boolean }) {
-      return withSession(
-        <>
-          <SessionProbe />
-          <Activity mode={visible ? "visible" : "hidden"}>{form()}</Activity>
-        </>,
-      );
+  // Next.js keeps a route mounted but hidden after you leave it, with its state.
+  function hiddenRoute(initial: Review | null = null) {
+    function Route({ visible, base }: { visible: boolean; base: Review | null }): ReactNode {
+      return <Activity mode={visible ? "visible" : "hidden"}>{form({ base })}</Activity>;
     }
-    const view = render(<Route visible />);
+    const view = render(<Route visible base={initial} />);
     return {
-      hide: () => view.rerender(<Route visible={false} />),
-      show: () => view.rerender(<Route visible />),
+      hide: (base: Review | null = initial) => view.rerender(<Route visible={false} base={base} />),
+      show: (base: Review | null = initial) => view.rerender(<Route visible base={base} />),
     };
   }
+
+  const saved: Review = {
+    id: "saved-review",
+    employeeId: "emp-013",
+    month: "2026-12",
+    scores: { outputQuality: 4, attendance: 3, teamwork: 5 },
+    feedback: "Saved text.",
+  };
 
   it("discards an unsaved draft", () => {
     const route = hiddenRoute();
@@ -478,18 +485,16 @@ describe("ReviewForm when the route is hidden and shown again", () => {
 
     expect(feedback()).toHaveValue("");
     expect(within(group("Output Quality")).queryByRole("radio", { checked: true })).not.toBeInTheDocument();
-    expect(count()).toBe(0);
   });
 
-  it("opens as an edit of the saved review, with Save enabled again", () => {
-    const route = hiddenRoute();
-    pick(["4", "3", "5"]);
-    type("Saved text.");
-    fireEvent.click(submit());
-    expect(submit()).toBeDisabled();
+  it("opens as an edit of the saved review once the server has it, with Save enabled", () => {
+    const route = hiddenRoute(null);
+    pick(["1", "1", "1"]);
+    type("Abandoned.");
 
-    act(() => route.hide());
-    act(() => route.show());
+    // The manager saved, left, and the server now has the review.
+    act(() => route.hide(saved));
+    act(() => route.show(saved));
 
     expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
     expect(submit()).toBeEnabled();
@@ -498,164 +503,59 @@ describe("ReviewForm when the route is hidden and shown again", () => {
     expect(radio("Attendance", "3")).toBeChecked();
     expect(radio("Teamwork", "5")).toBeChecked();
     expect(feedback()).toHaveValue("Saved text.");
-    expect(count()).toBe(1);
   });
 });
 
-// Regression: Next.js keeps the form route mounted but hidden after a save. If
-// "Reset demo changes" is clicked on the employee page while the form is hidden,
-// revealing the form used to show the old saved values in Edit mode, and saving
-// failed because that review no longer existed.
-describe("ReviewForm when the stored review changes", () => {
-  const ELSEWHERE = makeReview({
+describe("ReviewForm when the server's review changes", () => {
+  const saved: Review = {
+    id: "saved-review",
     employeeId: "emp-013",
     month: "2026-12",
-    feedback: "Saved elsewhere.",
-  });
-
-  /** The form route (can be hidden), plus controls that stand in for the employee page. */
-  function routeWithControls(options: FormOptions = {}) {
-    function Route({ visible }: { visible: boolean }) {
-      return withSession(
-        <>
-          <SessionProbe />
-          <Controls
-            actions={{
-              "reset demo changes": (s) => s.resetDemoChanges(),
-              "save elsewhere": (s) => s.saveReview(ELSEWHERE, "created"),
-            }}
-          />
-          <Activity mode={visible ? "visible" : "hidden"}>{form(options)}</Activity>
-        </>,
-      );
-    }
-    const view = render(<Route visible />);
-    return {
-      hide: () => act(() => view.rerender(<Route visible={false} />)),
-      show: () => act(() => view.rerender(<Route visible />)),
-    };
-  }
-
-  const click = (name: string) => fireEvent.click(screen.getByRole("button", { name }));
-
-  it("save, Reset demo changes, reopen: the form is a fresh Create form, and creating works", () => {
-    const route = routeWithControls();
-    pick(["4", "3", "5"]);
-    type("Saved once.");
-    fireEvent.click(submit());
-    expect(count()).toBe(1);
-    expect(push).toHaveBeenCalledTimes(1);
-
-    route.hide(); // the employee page is now showing
-    click("reset demo changes");
-    expect(count()).toBe(0);
-    route.show(); // the manager reopens the same employee and month
-
-    expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
-    expect(submit()).toBeEnabled();
-    expect(submit()).toHaveTextContent("Create review");
-    expect(feedback()).toHaveValue("");
-    for (const name of ["Output Quality", "Attendance", "Teamwork"]) {
-      expect(within(group(name)).queryByRole("radio", { checked: true })).not.toBeInTheDocument();
-    }
-
-    // It is a working Create form: it saves a new review instead of reporting a missing one.
-    pick(["2", "2", "2"]);
-    type("Second attempt.");
-    fireEvent.click(submit());
-
-    expect(screen.queryByText(/could not be found/)).not.toBeInTheDocument();
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toMatchObject({ id: "rev-emp-013-2026-12", feedback: "Second attempt." });
-    expect(saved().mode).toBe("created");
-    expect(push).toHaveBeenCalledTimes(2);
-  });
-
-  it("edit, Reset demo changes, reopen: the form shows the original synthetic review again", () => {
-    const base = baseReview("emp-001", "2026-12");
-    const route = routeWithControls({ employeeId: "emp-001", employeeName: "Amara Okafor", base });
-    fireEvent.click(radio("Output Quality", "1"));
-    type("An edit I later reset.");
-    fireEvent.click(submit());
-    expect(count()).toBe(1);
-
-    route.hide();
-    click("reset demo changes");
-    route.show();
-
-    expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
-    expect(submit()).toBeEnabled();
-    expect(radio("Output Quality", "5")).toBeChecked();
-    expect(feedback()).toHaveValue(base.feedback);
-
-    fireEvent.click(radio("Output Quality", "2"));
-    fireEvent.click(submit());
-    expect(count()).toBe(1);
-    expect(overlay()[0]).toMatchObject({ id: base.id, scores: { outputQuality: 2 } });
-  });
-
-  it("a review saved elsewhere while the form is hidden shows up when it is revealed", () => {
-    const route = routeWithControls();
-    route.hide();
-
-    click("save elsewhere");
-    route.show();
-
-    expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
-    expect(feedback()).toHaveValue("Saved elsewhere.");
-    expect(submit()).toHaveTextContent("Save changes");
-  });
+    scores: { outputQuality: 2, attendance: 2, teamwork: 2 },
+    feedback: "Server text.",
+  };
+  const elsewhere: Review = { ...saved, feedback: "Changed by someone else.", scores: { outputQuality: 5, attendance: 5, teamwork: 5 } };
 
   it("an untouched visible form follows a change made elsewhere", () => {
-    renderForm({}, <Controls actions={{ "save elsewhere": (s) => s.saveReview(ELSEWHERE, "created") }} />);
-    expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
+    const view = render(form({ base: saved }));
+    expect(feedback()).toHaveValue("Server text.");
 
-    click("save elsewhere");
+    view.rerender(form({ base: elsewhere }));
 
-    expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
-    expect(feedback()).toHaveValue("Saved elsewhere.");
+    expect(feedback()).toHaveValue("Changed by someone else.");
+    expect(radio("Output Quality", "5")).toBeChecked();
   });
 
   it("a form the manager has started on keeps its draft when a change is made elsewhere", () => {
-    renderForm({}, <Controls actions={{ "save elsewhere": (s) => s.saveReview(ELSEWHERE, "created") }} />);
-    pick(["4", "4", "4"]);
-    type("My draft.");
+    const view = render(form({ base: saved }));
+    type("My unfinished edit.");
 
-    click("save elsewhere");
+    view.rerender(form({ base: elsewhere }));
 
-    expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
-    expect(feedback()).toHaveValue("My draft.");
-    expect(radio("Output Quality", "4")).toBeChecked();
+    expect(feedback()).toHaveValue("My unfinished edit.");
   });
 
-  it("does not rebuild a new review's form during its own save", () => {
-    renderForm();
-    pick(["4", "3", "5"]);
-    type("Steady month.");
+  it("a review that appears on the server while the form is open does not change a form in progress", () => {
+    const view = render(form({ base: null }));
+    pick(["3", "3", "3"]);
 
-    fireEvent.click(submit());
+    view.rerender(form({ base: saved }));
 
-    // The session now holds the review, but this form is still the one that saved it.
-    expect(count()).toBe(1);
     expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
-    expect(submit()).toBeDisabled();
-    expect(submit()).toHaveTextContent("Saving…");
-    expect(feedback()).toHaveValue("Steady month.");
-    expect(radio("Teamwork", "5")).toBeChecked();
-    expect(push).toHaveBeenCalledTimes(1);
+    expect(radio("Output Quality", "3")).toBeChecked();
   });
 
-  it("does not rebuild an edit form during its own save, even when nothing was changed", () => {
-    const base = baseReview("emp-001", "2026-12");
-    renderForm({ employeeId: "emp-001", employeeName: "Amara Okafor", base });
+  it("does not rebuild the form it came from while saving, even if the server's review changes meanwhile", async () => {
+    pendingSave();
+    const view = render(form({ base: null }));
+    fillAndSave(["4", "4", "4"], "In flight.");
+    await screen.findByRole("button", { name: "Saving…" });
 
-    fireEvent.click(submit()); // Save changes, with no edits
+    // The refresh that follows a save delivers the new review while the request is still finishing.
+    view.rerender(form({ base: saved }));
 
-    expect(count()).toBe(1);
-    expect(screen.getByRole("heading", { level: 1, name: "Edit review" })).toBeInTheDocument();
-    expect(submit()).toBeDisabled(); // a rebuilt form would be enabled again
-    expect(submit()).toHaveTextContent("Saving…");
-    expect(feedback()).toHaveValue(base.feedback);
-    expect(push).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("heading", { level: 1, name: "Create review" })).toBeInTheDocument();
+    expect(feedback()).toHaveValue("In flight.");
+    expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
   });
 });

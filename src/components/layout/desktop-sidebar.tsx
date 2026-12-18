@@ -9,7 +9,7 @@ export function DesktopSidebar({ role }: { role: AppRole }) {
       className="hidden w-60 shrink-0 flex-col gap-4 border-r bg-card p-4 md:flex"
     >
       <p className="px-3 text-xs font-medium text-muted-foreground">
-        {ROLE_LABELS[role]} (demo only)
+        {ROLE_LABELS[role]}
       </p>
       <NavLinks role={role} />
     </nav>

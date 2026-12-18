@@ -1,6 +1,6 @@
 import { LayoutDashboard, UserRound, type LucideIcon } from "lucide-react";
 
-/** The two demo application areas. Not real authorization roles yet. */
+/** The two application areas, one per database role (employees.role). */
 export type AppRole = "manager" | "employee";
 
 export type NavItem = {

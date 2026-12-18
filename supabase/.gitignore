@@ -15,3 +15,5 @@ signing_keys*.json
 # Any secrets file for Edge Functions. The root .gitignore already ignores .env*,
 # and this keeps the rule next to the files it protects.
 functions/.env*
+# The names-only template is the one exception (placeholders, no real value).
+!functions/.env.example

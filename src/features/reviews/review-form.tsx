@@ -2,23 +2,18 @@
 
 import { CircleAlertIcon, InfoIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
+import { unstable_rethrow } from "next/navigation";
+import { useEffect, useId, useRef, useState, useTransition, type FormEvent } from "react";
 
 import { PageHeader } from "@/components/layout/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { DEMO_MEMORY_NOTICE } from "@/features/reviews/demo-messages";
+import { saveReview } from "@/features/reviews/actions";
 import { formatMonth } from "@/features/reviews/months";
 import { employeeHref } from "@/features/reviews/review-links";
-import {
-  createReview,
-  mergeReviews,
-  updateReview,
-} from "@/features/reviews/review-rules";
-import { useReviewSession } from "@/features/reviews/review-session";
+import { SAVE_MESSAGES, type SaveReviewFailure } from "@/features/reviews/review-save";
 import { ScoreField } from "@/features/reviews/score-field";
 import {
   FEEDBACK_MAX_LENGTH,
@@ -38,7 +33,7 @@ type ReviewFormProps = {
   /** Shown in the heading. The rest of the profile stays on the server. */
   employeeName: string;
   month: MonthKey;
-  /** The synthetic review for this month, or `null` when there is none. */
+  /** This month's review as the server just read it, or `null` when there is none. */
   baseReview: Review | null;
 };
 
@@ -54,38 +49,35 @@ const EMPTY_VALUES: ReviewFormValues = {
 /**
  * The create / edit form for one employee and month. The month comes from the
  * URL and is shown read-only, so a duplicate or invalid month can not be
- * typed. Saving puts the review into the in-memory session (see
- * `ReviewSessionProvider`) and returns to the employee page. Nothing is sent
- * to a server or stored in the browser.
+ * typed. Saving calls the `saveReview` Server Action, which checks everything
+ * again (who is saving, the values, the month) and writes to the database; on
+ * success it redirects to the employee page.
  *
  * Next.js keeps a route mounted but hidden after you leave it, with its state,
  * so the form body is rebuilt (fresh state from the current review) in two
  * situations:
  *   1. the route is hidden, so coming back never shows an old draft; and
- *   2. the review stored for this employee and month changes (for example,
- *      Reset demo changes was clicked while this route was hidden), so the form
- *      never holds values for a review that no longer exists.
+ *   2. the server's version of this month's review changes (it was saved, here
+ *      or by someone else), so the form never holds values for a review that no
+ *      longer matches the database.
  * Case 2 is skipped once the manager has started typing, choosing or saving
  * ("engaged"). That keeps a draft safe from a change made elsewhere (see the
- * duplicate handling in `handleSubmit`) and means a save, which itself changes
- * the stored review, never rebuilds the form it came from.
+ * duplicate handling in `handleSubmit`) and means a save never rebuilds the
+ * form it came from.
  */
 export function ReviewForm(props: ReviewFormProps) {
-  const { employeeId, month } = props;
-  const { overlayReviews } = useReviewSession();
-  const stored =
-    overlayReviews.find((review) => review.employeeId === employeeId && review.month === month) ??
-    null;
+  const { baseReview } = props;
+  const signature = reviewSignature(baseReview);
 
   const [round, setRound] = useState(0);
   const [engaged, setEngaged] = useState(false);
-  const [seenStored, setSeenStored] = useState(stored);
+  const [seenSignature, setSeenSignature] = useState(signature);
 
   // Adjusting this component's own state while rendering is React's pattern for
-  // state derived from other state. It also runs while the route is hidden,
-  // because a hidden tree still re-renders (at low priority) when context changes.
-  if (stored !== seenStored) {
-    setSeenStored(stored);
+  // state derived from props. It also runs while the route is hidden, because a
+  // hidden tree still re-renders (at low priority) when its props change.
+  if (signature !== seenSignature) {
+    setSeenSignature(signature);
     if (!engaged) setRound((current) => current + 1);
   }
 
@@ -98,6 +90,13 @@ export function ReviewForm(props: ReviewFormProps) {
   );
 
   return <ReviewFormBody key={round} {...props} onEngage={() => setEngaged(true)} />;
+}
+
+/** Changes whenever the stored review does. Used only to notice that it changed. */
+function reviewSignature(review: Review | null): string {
+  if (!review) return "none";
+  const { scores } = review;
+  return [review.id, scores.outputQuality, scores.attendance, scores.teamwork, review.feedback].join("|");
 }
 
 function valuesFrom(review: Review | null): ReviewFormValues {
@@ -133,30 +132,16 @@ function ReviewFormBody({
   baseReview,
   onEngage,
 }: ReviewFormBodyProps) {
-  const router = useRouter();
-  const { overlayReviews, saveReview } = useReviewSession();
   const id = useId();
   const monthLabel = formatMonth(month);
   const detailHref = employeeHref(employeeId);
 
-  // The review for this month as the page currently shows it: the synthetic
-  // review with this session's change on top, if any.
-  const existing = useMemo(
-    () =>
-      mergeReviews(
-        baseReview ? [baseReview] : [],
-        overlayReviews.filter((review) => review.employeeId === employeeId && review.month === month),
-      ).find((review) => review.month === month) ?? null,
-    [baseReview, overlayReviews, employeeId, month],
-  );
-
-  // Fixed when the form opens, so saving (which adds the review to the session)
-  // does not flip the heading to "Edit" while the page is still leaving.
-  const [mode, setMode] = useState<Mode>(existing ? "edit" : "create");
-  const [values, setValues] = useState<ReviewFormValues>(() => valuesFrom(existing));
+  // Create or edit is decided when the form opens, from what the server found.
+  const [mode, setMode] = useState<Mode>(baseReview ? "edit" : "create");
+  const [values, setValues] = useState<ReviewFormValues>(() => valuesFrom(baseReview));
   const [errors, setErrors] = useState<ReviewFormErrors>({});
   const [notice, setNotice] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
+  const [saving, startSaving] = useTransition();
   const [focusRequest, setFocusRequest] = useState<{ field: ReviewFormField; count: number } | null>(
     null,
   );
@@ -188,6 +173,38 @@ function ReviewFormBody({
     }
   }
 
+  /** Shows why the server did not save. A save that worked never returns: it redirects. */
+  function showFailure(failure: SaveReviewFailure) {
+    switch (failure.error) {
+      case "invalid": {
+        // The server's own validation found something the browser's did not.
+        const found = failure.fieldErrors ?? {};
+        setErrors(found);
+        const first = firstInvalidField(found);
+        if (first) focusField(first);
+        else setNotice(failure.message);
+        return;
+      }
+      case "duplicate":
+        // A review for this month appeared after the form opened. Nothing was
+        // added; the form becomes an edit of that review.
+        setMode("edit");
+        setNotice(
+          `A review for ${monthLabel} already exists, so nothing was added twice. You are now editing that review: saving replaces its scores and feedback.`,
+        );
+        return;
+      case "not-found":
+        setNotice(
+          mode === "edit"
+            ? `The review for ${monthLabel} could not be found. Go back to the employee page and try again.`
+            : failure.message,
+        );
+        return;
+      default:
+        setNotice(failure.message);
+    }
+  }
+
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (saving) return;
@@ -201,38 +218,20 @@ function ReviewFormBody({
     }
     setErrors({});
     setNotice(null);
+    onEngage(); // the save changes the server's review: do not rebuild this form for it
 
-    const known = mergeReviews(
-      baseReview ? [baseReview] : [],
-      overlayReviews.filter((review) => review.employeeId === employeeId && review.month === month),
-    );
-
-    if (mode === "create") {
-      const created = createReview(known, { employeeId, month, ...result.value });
-      if (!created.ok) {
-        // A review for this month appeared after the form opened. Nothing is
-        // added; the form becomes an edit of that review.
-        setMode("edit");
-        setNotice(
-          `A review for ${monthLabel} already exists, so nothing was added twice. You are now editing that review: saving replaces its scores and feedback.`,
-        );
-        return;
+    startSaving(async () => {
+      try {
+        const failure = await saveReview({ mode, employeeId, month, values });
+        showFailure(failure);
+      } catch (error) {
+        // A save that worked REDIRECTS, and Next.js delivers that to the caller as
+        // a rejection with its redirect error. Let it through so the framework can
+        // navigate; treating it as a failure would show an error after every save.
+        unstable_rethrow(error);
+        setNotice(SAVE_MESSAGES.unavailable);
       }
-      onEngage(); // the save below changes the stored review: do not rebuild this form for it
-      saveReview(created.review, "created");
-    } else {
-      const current = known.find((review) => review.month === month);
-      const updated = current ? updateReview(known, current.id, result.value) : null;
-      if (!updated || !updated.ok) {
-        setNotice(`The review for ${monthLabel} could not be found. Go back to the employee page and try again.`);
-        return;
-      }
-      onEngage();
-      saveReview(updated.review, "edited");
-    }
-
-    setSaving(true);
-    router.push(detailHref);
+    });
   }
 
   const errorCount = Object.keys(errors).length;
@@ -254,6 +253,7 @@ function ReviewFormBody({
         noValidate
         aria-label="Monthly review form"
         onSubmit={handleSubmit}
+        aria-busy={saving ? true : undefined}
         className="max-w-2xl"
       >
         <Card className="gap-6 px-4 shadow-card md:px-6">
@@ -359,11 +359,6 @@ function ReviewFormBody({
               </p>
             ) : null}
           </div>
-
-          <p className="flex items-start gap-2 rounded-lg bg-accent px-3 py-2.5 text-sm text-accent-foreground">
-            <InfoIcon aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
-            <span>{DEMO_MEMORY_NOTICE}</span>
-          </p>
 
           <div className="flex flex-col gap-3 sm:flex-row">
             <Button type="submit" size="lg" disabled={saving} className="w-full sm:w-auto">

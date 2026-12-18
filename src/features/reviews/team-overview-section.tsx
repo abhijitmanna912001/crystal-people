@@ -1,31 +1,33 @@
-import { DEPARTMENTS, MOCK_EMPLOYEES } from "@/features/employees/mock-data";
-import { MOCK_REFERENCE_MONTH, MOCK_REVIEWS } from "@/features/reviews/mock-data";
+import { listTeamMembers } from "@/features/employees/queries";
+import { getReviewWindow, listTeamReviews } from "@/features/reviews/queries";
 
 import { TeamOverviewClient } from "./team-overview-client";
+import { listDepartments } from "./team-overview";
 
 /**
- * The manager dashboard body. A Server Component that reads synthetic data
- * synchronously (no request APIs), so the page stays in the static prerender.
- * It hands the data to a Client Component that merges in the session's demo
- * changes. Later phases replace the data source, not this component's shape.
+ * The manager dashboard body. A Server Component that reads, for THIS request and
+ * as the signed-in manager, the team, every review (without feedback text) and
+ * the review period. Postgres RLS decides what comes back, and the queries
+ * redirect anyone who is not a manager.
+ *
+ * It reads the session, so it is request-time only: it must sit behind
+ * <Suspense>, and none of its data is ever part of the prerendered page.
  */
-export function TeamOverview() {
-  // Only what the dashboard shows goes to the browser: no email or start
-  // month, and no feedback text (the dashboard never displays it).
-  const members = MOCK_EMPLOYEES.map(({ id, name, jobTitle, department }) => ({
-    id,
-    name,
-    jobTitle,
-    department,
-  }));
-  const reviews = MOCK_REVIEWS.map((review) => ({ ...review, feedback: "" }));
+export async function TeamOverview() {
+  const [members, reviews, window] = await Promise.all([
+    listTeamMembers(),
+    listTeamReviews(),
+    getReviewWindow(),
+  ]);
 
+  // Only what the dashboard shows goes to the browser: no email or start month,
+  // and no feedback text.
   return (
     <TeamOverviewClient
       members={members}
       reviews={reviews}
-      departments={DEPARTMENTS}
-      period={MOCK_REFERENCE_MONTH}
+      departments={listDepartments(members)}
+      period={window.referenceMonth}
     />
   );
 }

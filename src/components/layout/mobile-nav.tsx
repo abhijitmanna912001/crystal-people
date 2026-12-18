@@ -39,7 +39,7 @@ export function MobileNav({ role }: { role: AppRole }) {
         <SheetHeader>
           <SheetTitle>Navigation</SheetTitle>
           <SheetDescription>
-            {ROLE_LABELS[role]} (demo only). Choose a page.
+            {ROLE_LABELS[role]}. Choose a page.
           </SheetDescription>
         </SheetHeader>
         <nav aria-label="Mobile" className="px-4">

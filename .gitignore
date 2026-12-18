@@ -39,9 +39,12 @@ yarn-error.log*
 /playwright-report/
 /blob-report/
 /playwright/.cache/
+/playwright/.auth/
 # vercel
 .vercel
 
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+/test-results-ai/
+/playwright/.auth-ai/
