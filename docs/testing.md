@@ -45,14 +45,25 @@ mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel, none o
 which has been tested or deployed. `npm run test:functions` and `npm run test:e2e:ai`
 are not part of CI and have been run only locally.
 
-**Latest local runs (not CI).** These were run on a developer machine against the local
-Supabase stack, on the uncommitted working tree of the shared-deadline change, and say nothing
-about GitHub Actions. **No CI result is recorded for this change**: the last recorded CI run is
-the one above. `npm test` (Vitest, which includes the Edge Function unit tests) passed with
-2465 tests in 87 files. `npm run test:functions` passed with 48 tests (about 3 minutes) and
-`npm run test:e2e:ai` with 47 tests (about 2 minutes); neither was re-run after this change's
-test-only additions to `supabase-rest.test.ts` and `handler.test.ts`, which they do not use.
-Lint and typecheck passed.
+**Latest local runs (not CI).** These were run on a developer machine (Node 26.7; CI uses
+Node 24) against the local Supabase stack, on the final code of the shared-deadline change, and
+say nothing about GitHub Actions. This change's CI results are on its pull request and are not
+recorded here; the last CI run recorded in this file is the one above.
+
+| Suite | Command | Result |
+|---|---|---|
+| Unit (includes the Edge Function unit tests) | `npm test` | 2465 passed |
+| Scripts | `npm run test:scripts` | 186 passed |
+| Database | `npm run test:db` | 594 passed |
+| Integration | `npm run test:integration` | 191 passed |
+| Playwright, full suite | `npm run test:e2e` | 218 passed |
+| Edge Function runtime (needs `npm run functions:serve`; not in CI) | `npm run test:functions` | 48 passed (about 3 minutes) |
+| AI browser suite (needs `npm run functions:serve`; not in CI) | `npm run test:e2e:ai` | 47 passed (about 2 minutes) |
+
+The last two were re-run successfully after the final test changes. Lint, typecheck, build and
+the cache and secrets checks also passed. All of this used the local Supabase stack and a mocked
+OpenAI. No hosted Supabase project, real OpenAI call or Vercel deployment was tested.
+
 ## Running everything locally
 
 One-time: Docker running, then
