@@ -1,6 +1,7 @@
 // @vitest-environment node
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { REST_REQUEST_TIMEOUT_MS } from "../_shared/generation-limits.ts";
 import { validContent } from "../_shared/testing/fixtures.ts";
 import type { SupabaseConfig } from "./config.ts";
 import { createRestClient, RestError, type RestFetch } from "./supabase-rest.ts";
@@ -339,9 +340,8 @@ describe("failures never carry the server's text", () => {
     expect(`${error.message} ${error.stack}`).not.toContain("sb_secret_test_not_real");
   });
 
-  it("a request that hangs is aborted", async () => {
+  it("a request that is still waiting after 50 ms is not given up on (the 10 s limit itself is tested with fake timers below)", async () => {
     const { client } = setup(NEW_STYLE, [{ hangs: true }]);
-    // The adapter allows 10 s; use fake timers' absence: assert via a shorter wait on the abort signal contract instead.
     const pending = client.admin.startRun(EMP, MGR, LIMITS);
     const outcome = await Promise.race([pending.then(() => "resolved", (e: RestError) => e.code), new Promise((resolve) => setTimeout(() => resolve("still waiting"), 50))]);
     expect(outcome).toBe("still waiting");
@@ -350,5 +350,120 @@ describe("failures never carry the server's text", () => {
   it("an unparseable success body is an error, not a silent null", async () => {
     const { client } = setup(NEW_STYLE, [{ status: 200, text: "<html>proxy error</html>" }]);
     await expect(client.admin.startRun(EMP, MGR, LIMITS)).rejects.toMatchObject({ code: "invalid_response" });
+  });
+});
+
+// ---------------------------------------------------------------------------
+// The 10 second limit on every database and auth request. The whole time budget
+// (generation-limits.ts: the reply is due 100 s after the request starts) rests on
+// it, so it is tested with fake timers: the clock is moved, nothing really waits.
+// ---------------------------------------------------------------------------
+describe("the per-request time limit", () => {
+  afterEach(() => vi.useRealTimers());
+
+  const SECRETS = ["sb_secret_test_not_real", "sb_publishable_test", TOKEN, "SECRET-BODY-MARKER", "http://kong:8000", "kong"];
+
+  /**
+   * A fetch that never answers on its own. When aborted it fails with a message that names a
+   * key, a token, a URL and a body, as a real network error might. `mode` is where it hangs:
+   * before any headers arrive, or after a 200 status while the body is being read.
+   */
+  function hangingFetch(mode: "headers" | "body") {
+    const seen: { signal: AbortSignal | null; calls: number } = { signal: null, calls: 0 };
+    const abortMessage = `aborted http://kong:8000/rest/v1 apikey=sb_secret_test_not_real Bearer ${TOKEN} SECRET-BODY-MARKER`;
+    const never = (signal: AbortSignal) =>
+      new Promise<never>((_, reject) => signal.addEventListener("abort", () => reject(new Error(abortMessage))));
+    const fetchFn: RestFetch = (_url, init) => {
+      seen.signal = init.signal;
+      seen.calls += 1;
+      if (mode === "headers") return never(init.signal);
+      return Promise.resolve({ status: 200, headers: { get: () => null }, text: () => never(init.signal) });
+    };
+    return { fetchFn, seen };
+  }
+
+  type Client = ReturnType<typeof createRestClient>;
+  const OPERATIONS: Array<[string, (client: Client) => Promise<unknown>]> = [
+    ["authenticate", (c) => c.authenticate(TOKEN)],
+    ["getCaller", (c) => c.forUser(TOKEN).getCaller(MGR)],
+    ["getEmployee", (c) => c.forUser(TOKEN).getEmployee(EMP)],
+    ["getSnapshot", (c) => c.forUser(TOKEN).getSnapshot(EMP)],
+    ["findReusableInsight", (c) => c.forUser(TOKEN).findReusableInsight(EMP, HASH)],
+    ["startRun", (c) => c.admin.startRun(EMP, MGR, LIMITS)],
+    ["recordProviderRequests", (c) => c.admin.recordProviderRequests(RUN, 2)],
+    ["failRun", (c) => c.admin.failRun(RUN, { errorCode: "internal_error" })],
+  ];
+
+  it("is 10 seconds", () => {
+    expect(REST_REQUEST_TIMEOUT_MS).toBe(10_000);
+  });
+
+  describe.each([["headers"], ["body"]] as const)("a request that hangs before the %s arrive", (mode) => {
+    it.each(OPERATIONS)("%s is aborted at exactly the limit, with a sanitized timeout error and no retry", async (_name, operation) => {
+      vi.useFakeTimers();
+      const { fetchFn, seen } = hangingFetch(mode);
+      const outcome = operation(createRestClient(NEW_STYLE, fetchFn)).then(
+        () => "resolved",
+        (error: unknown) => error,
+      );
+
+      // One millisecond short of the limit: still waiting, not aborted, one timer pending.
+      await vi.advanceTimersByTimeAsync(REST_REQUEST_TIMEOUT_MS - 1);
+      expect(seen.signal?.aborted).toBe(false);
+      expect(vi.getTimerCount()).toBe(1);
+
+      // The limit itself: aborted, and the call fails with the adapter's own error.
+      await vi.advanceTimersByTimeAsync(1);
+      expect(seen.signal?.aborted).toBe(true);
+      const error = (await outcome) as RestError;
+      expect(error).toBeInstanceOf(RestError);
+      expect(error).toMatchObject({ name: "RestError", status: 0, code: "timeout", message: "rest request failed" });
+
+      // Nothing from the aborted request survives: not its message, key, token, URL or body.
+      const everything = `${error.message} ${error.name} ${error.stack ?? ""} ${JSON.stringify(error)} ${String(error.cause ?? "")}`;
+      for (const secret of SECRETS) expect(everything, secret).not.toContain(secret);
+
+      // No timer is left behind, and the adapter did not try again.
+      expect(vi.getTimerCount()).toBe(0);
+      expect(seen.calls).toBe(1);
+    });
+  });
+
+  it("createDraft turns a timeout into a plain failure, with the code a caller can recognise and nothing else", async () => {
+    vi.useFakeTimers();
+    const { fetchFn, seen } = hangingFetch("headers");
+    const result = createRestClient(NEW_STYLE, fetchFn).admin.createDraft({
+      generationId: RUN,
+      content: validContent(),
+      sourceHash: HASH,
+      model: "test-model-not-real",
+      promptVersion: "p1",
+      schemaVersion: "s1",
+      inputTokens: 1,
+      outputTokens: 1,
+      latencyMs: 5,
+    });
+    await vi.advanceTimersByTimeAsync(REST_REQUEST_TIMEOUT_MS - 1);
+    expect(seen.signal?.aborted).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(seen.signal?.aborted).toBe(true);
+    const settled = await result;
+    expect(settled).toEqual({ ok: false, sqlState: "timeout" });
+    for (const secret of SECRETS) expect(JSON.stringify(settled), secret).not.toContain(secret);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a request that answers in time leaves no timer running", async () => {
+    vi.useFakeTimers();
+    const { client } = setup(NEW_STYLE, [{ json: { id: MGR } }]);
+    expect(await client.authenticate(TOKEN)).toEqual({ userId: MGR });
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it("a request that fails fast is not mistaken for a timeout", async () => {
+    vi.useFakeTimers();
+    const { client } = setup(NEW_STYLE, [{ throws: new TypeError("fetch failed") }]);
+    await expect(client.admin.recordProviderRequests(RUN, 1)).rejects.toMatchObject({ status: 0, code: "network" });
+    expect(vi.getTimerCount()).toBe(0);
   });
 });

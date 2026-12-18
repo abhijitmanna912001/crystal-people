@@ -9,10 +9,15 @@
 // evidence rules (or was not JSON), the request is sent once more with the list
 // of broken rules (codes and paths, not the output). A refusal, an incomplete
 // reply, a content-filter stop or a transport failure is never repaired.
+//
+// One deadline for everything. `client.deadlineAt` is fixed by the caller before
+// this function runs and is shared by the first request, its retries, the repair
+// request and ITS retries. Nothing here resets or extends it. The repair is
+// skipped (failure `deadline_exceeded`) if too little time is left to be worth it.
 
 import { failure, type GenerationFailure } from "./errors.ts";
 import { INSIGHT_SCHEMA_VERSION, type InsightContent } from "./insight-schema.ts";
-import { callResponsesApi, type ClientOptions } from "./openai-client.ts";
+import { callResponsesApi, hasTimeForAttempt, type ClientOptions } from "./openai-client.ts";
 import { buildResponsesRequest, type ReasoningEffort } from "./openai-request.ts";
 import { addUsage, interpretResponse, type Interpreted, type Usage } from "./openai-response.ts";
 import { buildInsightPrompt, buildRepairPrompt, PROMPT_VERSION, type InsightPrompt } from "./prompt.ts";
@@ -107,7 +112,9 @@ export async function generateInsight(params: GenerateParams): Promise<GenerateO
   if (first.interpreted.ok) return succeeded(first.interpreted);
   if (!first.interpreted.failure.repairable) return failed(first.interpreted.failure);
 
-  // One repair attempt, told which rules were broken.
+  // One repair attempt, told which rules were broken, but only if it can fit in
+  // what is left of the shared deadline. Otherwise the run ends here, and says why.
+  if (!hasTimeForAttempt(params.client)) return failed(failure("deadline_exceeded"));
   repaired = true;
   const second = await send(buildRepairPrompt(params.snapshot, first.interpreted.failure.issues));
   if (!second.ok) return failed(second.failure);

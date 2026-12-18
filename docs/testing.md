@@ -23,7 +23,7 @@ nowhere in what the browser or the logs receive.)
 | Build | `npm run build` | Local Supabase public values | **Yes** | The production build compiles |
 | Build output | `npm run check:build-output` | A build | **Yes** | The build's browser files and prerendered pages hold no secret, key name, service-only function name, hidden column name, seeded email or review text |
 | Browser (existing) | `npm run test:e2e` (Playwright) | Local Supabase, a build | **Yes** | Sign-in, route isolation, the review lifecycle, the employee dashboard, the insight panels |
-| **Edge Function runtime** | `npm run test:functions` | Local Supabase, `npm run functions:serve` | **No, local only** | The real function in the real edge runtime (JWT check, REST, RLS, SQL functions) with a mocked OpenAI: authorization, caching, cooldown, cap, concurrency, stale runs, failures, logs |
+| **Edge Function runtime** | `npm run test:functions` | Local Supabase, `npm run functions:serve` | **No, local only** | The real function in the real edge runtime (JWT check, REST, RLS, SQL functions) with a mocked OpenAI: authorization, caching, cooldown, cap, concurrency, stale runs, failures, logs, and the shared generation deadline in **real time**. **Takes about 3 minutes** (48 tests), because two of them wait for the real 80-second deadline on purpose |
 | **AI browser suite** | `npm run test:e2e:ai` | Local Supabase, `npm run functions:serve`, a build | **No, local only** | The whole AI feature in a real browser against the real function and a mocked OpenAI (47 tests; see `e2e-ai/README.md`) |
 
 **Why the last two are not in CI.** They need the Supabase edge-runtime container, a
@@ -31,7 +31,7 @@ running `supabase functions serve`, and a mock OpenAI server on the host. The wo
 starts the stack with `edge-runtime` excluded to stay light. Adding them is possible
 (start the edge runtime, serve the function, run the two commands) but has not been done
 or tried. Everything the Edge Function does that *can* be tested without the runtime
-(the handler, the REST adapter, configuration, every shared module) **is** in `npm test`.
+(the handler, the REST adapter and its 10-second request limit, configuration, every shared module, the shared generation deadline with a fake clock) **is** in `npm test`.
 
 **Latest verified CI run.** GitHub Actions run
 [50282976346](https://github.com/abhijitmanna912001/crystal-people/actions/runs/50282976346)
@@ -45,6 +45,14 @@ mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel, none o
 which has been tested or deployed. `npm run test:functions` and `npm run test:e2e:ai`
 are not part of CI and have been run only locally.
 
+**Latest local runs (not CI).** These were run on a developer machine against the local
+Supabase stack, on the uncommitted working tree of the shared-deadline change, and say nothing
+about GitHub Actions. **No CI result is recorded for this change**: the last recorded CI run is
+the one above. `npm test` (Vitest, which includes the Edge Function unit tests) passed with
+2465 tests in 87 files. `npm run test:functions` passed with 48 tests (about 3 minutes) and
+`npm run test:e2e:ai` with 47 tests (about 2 minutes); neither was re-run after this change's
+test-only additions to `supabase-rest.test.ts` and `handler.test.ts`, which they do not use.
+Lint and typecheck passed.
 ## Running everything locally
 
 One-time: Docker running, then
@@ -88,8 +96,11 @@ npm run test:e2e:ai                          # needs the build from above
   The suites sign in once per account. A full run of both Playwright suites uses roughly
   40. **Wait a few minutes between full runs.** Two full runs back to back once failed on
   sign-in tests and passed after a pause; that is the likely cause but was not confirmed.
-- **No sleeping through limits.** Tests move a run's timestamp to make a 60-second
-  cooldown or a 180-second stale run "old", and observe a live countdown by polling.
+- **No sleeping through limits, with one exception.** Tests move a run's timestamp to make
+  a 60-second cooldown or a 180-second stale run "old", and observe a live countdown by
+  polling. Unit tests move a fake clock to cross the 10-second request limit and the
+  80-second generation deadline. The one exception is on purpose: two tests in
+  `npm run test:functions` wait for the real 80-second deadline in the real edge runtime.
 - **Concurrency tests are kept separate from single-session tests.** pgTAP is one session
   and can not interleave two writers. `insight-concurrency.test.ts` and
   `generation-controls.test.ts` hold one real connection open to force an exact

@@ -178,7 +178,7 @@ the database. Changing a number is a code review, not configuration.
 | One at a time | One running run per employee; a second request is told one is in progress |
 | Stale-run recovery | A run still "running" after 180 seconds is presumed dead, marked failed (`run_abandoned`) and replaced |
 | Minimum history | At least 2 saved reviews |
-| Provider limits | 45 s per request, 2 retries on transient errors, 100 s in total, at most 1 repair attempt, `max_output_tokens` 6,000 |
+| Provider limits | 45 s per request, 2 retries on transient errors, one 80 s deadline for the whole request (all attempts, waits and the repair share it), at most 1 repair attempt, `max_output_tokens` 6,000 |
 
 `start_ai_generation` makes these decisions and records the run in **one transaction**,
 serialised per employee and per manager with advisory locks, so two simultaneous

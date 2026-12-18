@@ -42,6 +42,9 @@ const BEHAVIOUR = {
   http_5xx: { publicCode: "upstream_unavailable", retryable: true, repairable: false },
   request_timeout: { publicCode: "upstream_unavailable", retryable: true, repairable: false },
   network_error: { publicCode: "upstream_unavailable", retryable: true, repairable: false },
+  // The generation's shared time budget ran out (during a request, or before one
+  // could usefully start). Never retried or repaired: there is no time left.
+  deadline_exceeded: { publicCode: "upstream_unavailable", retryable: false, repairable: false },
   // Our request was refused. Retrying the same request can not help.
   http_400: { publicCode: "upstream_unavailable", retryable: false, repairable: false },
   http_404: { publicCode: "upstream_unavailable", retryable: false, repairable: false },

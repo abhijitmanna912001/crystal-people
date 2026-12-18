@@ -11,9 +11,13 @@ export const metadata: Metadata = {
 };
 
 // Generating an AI insight is a Server Action used on this page. It waits for
-// the generate-insight Edge Function, which stops its own work at about 100
-// seconds, so the page's Server Actions are allowed 120 (see the Next.js
-// maxDuration docs: set on the page, it applies to every Server Action used here).
+// the generate-insight Edge Function, which finishes all its provider work within
+// 80 seconds of the request starting and answers within 100 at the latest (see
+// _shared/generation-limits.ts). The action stops waiting at 110, so this page's
+// Server Actions are allowed 120 (see the Next.js maxDuration docs: set on the
+// page, it applies to every Server Action used here). generation-budget.test.ts
+// fails if these numbers stop fitting together. Keep this a literal number:
+// Next.js reads it statically.
 export const maxDuration = 120;
 
 // The ids are not known ahead of time any more (they are database rows), so

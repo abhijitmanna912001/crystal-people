@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { describe, expect, it } from "vitest";
 
-import { backoffMs, callResponsesApi } from "./openai-client.ts";
+import { backoffMs, callResponsesApi, hasTimeForAttempt, MIN_ATTEMPT_MS, remainingMs, type FetchLike } from "./openai-client.ts";
 import { buildResponsesRequest } from "./openai-request.ts";
 import { buildInsightPrompt } from "./prompt.ts";
 import { FAKE_API_KEY, snapshot } from "./testing/fixtures.ts";
@@ -127,11 +127,11 @@ describe("retries", () => {
   it("stops retrying when the deadline would be exceeded", async () => {
     // Each attempt may take 1000 ms. The first retry waits 375 ms (random 0.5), so
     // a retry needs 1375 ms. A deadline of 1300 ms can not afford it; 1400 can.
-    const tight = run([{ status: 500, json: {} }, GOOD], { deadlineMs: 1300, timeoutMs: 1000 });
+    const tight = run([{ status: 500, json: {} }, GOOD], { deadlineAt: 1300, timeoutMs: 1000 });
     expect((await tight.result).ok).toBe(false);
     expect(tight.fake.calls).toHaveLength(1);
 
-    const roomy = run([{ status: 500, json: {} }, GOOD], { deadlineMs: 1400, timeoutMs: 1000 });
+    const roomy = run([{ status: 500, json: {} }, GOOD], { deadlineAt: 1400, timeoutMs: 1000 });
     expect((await roomy.result).ok).toBe(true);
     expect(roomy.fake.calls).toHaveLength(2);
   });
@@ -140,7 +140,7 @@ describe("retries", () => {
     // The first attempt "takes" 90 s; with a 100 s deadline a retry that needs
     // a wait plus a 45 s attempt can not start.
     const fake = fakeFetch([{ status: 500, json: {} }, GOOD]);
-    const client = testClient(fake.fetchFn, { timeoutMs: 45_000, deadlineMs: 100_000 });
+    const client = testClient(fake.fetchFn, { timeoutMs: 45_000, deadlineAt: 100_000 });
     const inner = client.options.fetchFn;
     client.options.fetchFn = (url, init) => {
       client.clock.t += 90_000;
@@ -246,5 +246,148 @@ describe("an unusable key is refused before any request", () => {
     expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "invalid_api_key", publicCode: "not_configured" });
     expect(outcome.attempts).toBe(0);
     expect(fake.calls).toHaveLength(0);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// One absolute deadline, shared by every attempt, wait and retry
+// ---------------------------------------------------------------------------
+
+/** A fetch that spends `ms` of fake time, then answers with the next step. */
+function slowFetch(clock: { t: number }, steps: Array<{ ms: number; step: Step }>, starts: number[] = []) {
+  let index = 0;
+  const calls: number[] = starts;
+  const fetchFn: FetchLike = (_url, init) => {
+    calls.push(clock.t);
+    const entry = steps[Math.min(index++, steps.length - 1)];
+    clock.t += entry.ms;
+    const step = entry.step;
+    if ("status" in step) {
+      return Promise.resolve({
+        status: step.status,
+        headers: { get: () => null },
+        text: () => Promise.resolve(step.text ?? JSON.stringify(step.json ?? {})),
+      });
+    }
+    return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+  };
+  return { fetchFn, starts: calls };
+}
+
+describe("the shared deadline (absolute, never reset)", () => {
+  it("reports the time left against the fixed deadline, and whether an attempt still fits", () => {
+    const { options, clock } = testClient(fakeFetch([GOOD]).fetchFn, { deadlineAt: 50_000, timeoutMs: 45_000 });
+    expect(remainingMs(options)).toBe(50_000);
+    expect(hasTimeForAttempt(options)).toBe(true);
+    clock.t = 50_000 - MIN_ATTEMPT_MS;
+    expect(hasTimeForAttempt(options)).toBe(true);
+    clock.t += 1;
+    expect(hasTimeForAttempt(options)).toBe(false);
+    expect(remainingMs(options)).toBe(MIN_ATTEMPT_MS - 1);
+  });
+
+  it("an initial request that uses most of the budget leaves no room for a retry", async () => {
+    // 80 s budget; the first attempt takes 71 s and fails with a 503. A retry
+    // would need its wait plus at least MIN_ATTEMPT_MS: only about 9 s remain.
+    const clock = { t: 0 };
+    const slow = slowFetch(clock, [{ ms: 71_000, step: { status: 503, json: {} } }, { ms: 1, step: GOOD }]);
+    const { options, sleeps } = testClient(slow.fetchFn, { deadlineAt: 80_000, timeoutMs: 45_000, maxRetries: 2, now: () => clock.t });
+    const outcome = await callResponsesApi(options, request);
+    expect(slow.starts).toEqual([0]);
+    expect(sleeps).toEqual([]);
+    expect(outcome.attempts).toBe(1);
+    // The real reason is reported, not a made-up timeout.
+    expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "http_5xx", publicCode: "upstream_unavailable" });
+  });
+
+  it("retries share one budget: they stop when it is spent, however many are allowed", async () => {
+    const clock = { t: 0 };
+    const slow = slowFetch(clock, [{ ms: 30_000, step: { status: 503, json: {} } }]);
+    const { options } = testClient(slow.fetchFn, {
+      deadlineAt: 80_000,
+      timeoutMs: 45_000,
+      maxRetries: 10,
+      now: () => clock.t,
+      sleep: (ms) => {
+        clock.t += ms;
+        return Promise.resolve();
+      },
+    });
+    const outcome = await callResponsesApi(options, request);
+    expect(outcome.ok).toBe(false);
+    // 30 s + wait + 30 s + wait leaves about 18 s, so a third attempt is allowed to start
+    // and would end past the deadline; a fourth never starts.
+    expect(slow.starts.length).toBeLessThanOrEqual(3);
+    for (const start of slow.starts) expect(80_000 - start).toBeGreaterThanOrEqual(MIN_ATTEMPT_MS);
+    expect(clock.t).toBeLessThan(80_000 + 30_000);
+  });
+
+  it("never starts a request once the deadline has passed", async () => {
+    const fake = fakeFetch([GOOD]);
+    const { options, clock } = testClient(fake.fetchFn, { deadlineAt: 5000, timeoutMs: 1000 });
+    clock.t = 5000;
+    const outcome = await callResponsesApi(options, request);
+    expect(fake.calls).toHaveLength(0);
+    expect(outcome.attempts).toBe(0);
+    expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "deadline_exceeded", publicCode: "upstream_unavailable", retryable: false, repairable: false });
+  });
+
+  it("does not start a request when less than the shortest useful attempt is left", async () => {
+    const fake = fakeFetch([GOOD]);
+    const { options, clock } = testClient(fake.fetchFn, { deadlineAt: 100_000, timeoutMs: 45_000 });
+    clock.t = 100_000 - (MIN_ATTEMPT_MS - 1);
+    const outcome = await callResponsesApi(options, request);
+    expect(fake.calls).toHaveLength(0);
+    expect(!outcome.ok && outcome.failure.errorCode).toBe("deadline_exceeded");
+  });
+
+  it("aborts an attempt at the deadline, not at its own longer timeout, and reports deadline_exceeded", async () => {
+    // The attempt may take 5 s on its own, but only 40 ms of the shared budget remain.
+    const signals: AbortSignal[] = [];
+    const hang: FetchLike = (_url, init) => {
+      signals.push(init.signal);
+      return new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error("aborted"))));
+    };
+    const { options } = testClient(hang, { deadlineAt: 40, timeoutMs: 5000, minAttemptMs: 5, maxRetries: 3 });
+    const started = Date.now();
+    const outcome = await callResponsesApi(options, request);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(signals).toHaveLength(1);
+    expect(signals[0].aborted).toBe(true);
+    expect(outcome.attempts).toBe(1);
+    expect(!outcome.ok && outcome.failure).toMatchObject({ errorCode: "deadline_exceeded", publicCode: "upstream_unavailable", retryable: false });
+  });
+
+  it("an attempt's own timeout, when the deadline is further away, is still request_timeout and is retried", async () => {
+    const { fake, result } = run([{ hangs: true }, GOOD], { timeoutMs: 15, minAttemptMs: 5, deadlineAt: 10_000 });
+    expect((await result).ok).toBe(true);
+    expect(fake.calls).toHaveLength(2);
+  });
+
+  it("returns at the deadline even when fetch ignores its abort signal", async () => {
+    const deaf: FetchLike = () => new Promise(() => undefined);
+    const { options } = testClient(deaf, { deadlineAt: 30, timeoutMs: 5000, minAttemptMs: 5, maxRetries: 0 });
+    const started = Date.now();
+    const outcome = await callResponsesApi(options, request);
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(!outcome.ok && outcome.failure.errorCode).toBe("deadline_exceeded");
+  });
+
+  it("a timeout failure carries no key, no URL and no upstream text", async () => {
+    const hang: FetchLike = (_url, init) => new Promise((_, reject) => init.signal.addEventListener("abort", () => reject(new Error(`aborted ${FAKE_API_KEY} https://api.openai.com`))));
+    const { options } = testClient(hang, { deadlineAt: 30, timeoutMs: 5000, minAttemptMs: 5, maxRetries: 0 });
+    const text = JSON.stringify(await callResponsesApi(options, request));
+    expect(text).not.toContain(FAKE_API_KEY);
+    expect(text).not.toContain("api.openai.com");
+  });
+
+  it("does not wait for a backoff the deadline can not afford", async () => {
+    // 200 ms left after the failed attempt, a Retry-After of 9 s: the wait alone would pass the deadline.
+    const fake = fakeFetch([{ status: 429, json: {}, headers: { "retry-after": "9" } }, GOOD]);
+    const { options, sleeps } = testClient(fake.fetchFn, { deadlineAt: 1200, timeoutMs: 1000, minAttemptMs: 100 });
+    const outcome = await callResponsesApi(options, request);
+    expect(sleeps).toEqual([]);
+    expect(fake.calls).toHaveLength(1);
+    expect(!outcome.ok && outcome.failure.errorCode).toBe("http_429");
   });
 });

@@ -55,11 +55,25 @@ with explicit approval:
    `source_review_hash` is refused. Do not run the destructive local test suites against it.
 6. **Deploy the function:** `supabase functions deploy generate-insight` (the committed
    `config.toml` keeps `verify_jwt = true`), then set the two secrets above.
-7. **Check the function's limits.** The function allows itself 100 seconds for all provider
-   attempts, and the manager's page asks Vercel for `maxDuration = 120`. Confirm that the
-   Supabase plan's Edge Function time limit and the Vercel plan's function duration limit
-   both allow that; lower the constants (`PROVIDER_DEADLINE_MS` in `handler.ts`, `maxDuration`
-   on the page) if they do not. **Not verified here.**
+7. **Check the function's limits.** One 80-second deadline, started when the request
+   arrives, covers every provider attempt, retry wait and the repair request. After it, only
+   database calls remain, so the **estimated** latest reply is 100 seconds (80 plus two
+   database calls of at most 10 seconds each). That estimate **assumes every database and
+   auth request is bounded**: each is aborted after 10 seconds by the function's own timer
+   (`REST_REQUEST_TIMEOUT_MS`, tested with fake timers in `supabase-rest.test.ts`), and it
+   relies on the runtime honouring that abort. It **excludes** edge cold start and platform
+   routing, which happen before the function's clock starts and were not measured on a hosted
+   project. If every database call hangs, the handler skips optional work (the request-count
+   write, a repeat attempt to mark the run failed) to stay inside the estimate; it does not
+   promise a reply at exactly 100 seconds. The Server Action stops waiting at 110, the page
+   asks Vercel for `maxDuration = 120`, and a run is presumed dead at 180. The numbers live in
+   `_shared/generation-limits.ts`, and `generation-budget.test.ts` fails if they stop fitting
+   together. Supabase documents a 150-second request idle timeout (and a 150-second wall clock
+   on the free plan), and Vercel documents a 300-second maximum on Hobby, so 100 and 120 fit;
+   confirm both against the plans actually used before the first real run. **Not verified on
+   a hosted project.** If a start-run reply is lost after the run was saved, the run stays
+   `running` and that employee gets `generation_in_progress` for up to 180 seconds, then the
+   run is recovered as `run_abandoned` and a new one starts.
 8. **Run one generation on synthetic data first**, and read the Edge Function's logs for the
    fixed fields only.
 

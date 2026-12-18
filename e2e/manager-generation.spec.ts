@@ -93,8 +93,11 @@ test("replacing a stale draft asks first; unsaved edits are named; cancelling ke
   const restore = changeReview();
   try {
     await page.goto(PAGE);
+    await page.waitForLoadState("networkidle"); // hydrated: text typed before React takes over the textarea is overwritten by the saved draft
     const summary = panel(page).getByLabel("Summary");
     await summary.fill("My careful edit, not yet saved.");
+    // React has seen the edit (not just the DOM) before anything else is done.
+    await expect(panel(page).getByText("You have unsaved changes.")).toBeVisible();
     await generate(page, "Generate again").click();
     const dialog = page.getByRole("alertdialog", { name: "Replace the current draft?" });
     await expect(dialog).toBeVisible();

@@ -48,6 +48,7 @@
 
 import { evidencePreserved } from "@insight-shared/evidence.ts";
 import { parseGenerateReply, type GenerateReply } from "@insight-shared/generate-contract.ts";
+import { INVOKE_TIMEOUT_MS } from "@insight-shared/generation-limits.ts";
 import type { InsightContent } from "@insight-shared/insight-schema.ts";
 import { validateInsightContent } from "@insight-shared/insight-validate.ts";
 import { revalidatePath } from "next/cache";
@@ -78,12 +79,11 @@ import {
 } from "./generation";
 import { getInsightById, type InsightRow } from "./queries";
 
-/**
- * How long this request waits for the Edge Function. The function stops its own
- * work at about 100 seconds, so its answer normally arrives first; this only
- * stops a hung connection from holding the page for ever.
- */
-const INVOKE_TIMEOUT_MS = 130_000;
+// How long this request waits for the Edge Function is INVOKE_TIMEOUT_MS
+// (generation-limits.ts). The function finishes all its work, including its
+// database cleanup, well inside it, so its answer arrives first; this only stops
+// a hung connection. It is deliberately shorter than the page's `maxDuration`, so
+// this code, not the platform, ends the wait and can show a proper message.
 
 /** Checks what the argument REALLY is. TypeScript's types do not exist on the network. */
 function parseInput(input: unknown): { employeeId: string } | null {
