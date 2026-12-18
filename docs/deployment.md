@@ -80,8 +80,10 @@ creates no insights or generation runs.
 
 ### Prerequisites
 
-1. The 12 migrations are applied with `supabase db push` (the script checks that all 12
-   versions are recorded in `supabase_migrations.schema_migrations`).
+1. The 13 migrations are applied with `supabase db push`. The script checks that the 12
+   versions it depends on are recorded in `supabase_migrations.schema_migrations`. The
+   13th (`20261221090000`, which revokes unused `service_role` privileges) does not change the
+   schema the seed writes to, so the script neither requires it nor rejects it.
 2. The three Auth users exist in the Dashboard (**Authentication → Users**, created by the
    owner, with sign-ups still off), with exactly these email addresses, **email-confirmed**
    (create them with "Auto Confirm User" ticked, or confirm them), and the passwords set by
