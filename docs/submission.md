@@ -1,8 +1,9 @@
 # Submission notes
 
 A short, accurate summary for reviewers. **What is and is not true today:** everything
-runs locally with synthetic data and a **mocked OpenAI**. Nothing is deployed, no real
-OpenAI request has been made. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
+runs locally with synthetic data and a **mocked OpenAI**. A hosted Supabase demo project
+(`crystal-people-demo`) holds the migrations and synthetic data, but the Edge Function is
+not deployed, there is no Vercel deployment, and no real OpenAI request has been made. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
 for going further: [deployment.md](deployment.md).
 
 ## Technical architecture (one page)
@@ -92,9 +93,14 @@ Limitations (honest, not exhaustive):
 - **No real model run.** Prompts, limits and validation were exercised only against a mock.
   A real model may fail the strict evidence rules more often than the mock, may need prompt
   adjustments, and has unknown cost and latency. This is the biggest open risk.
-- **Not hosted, not verified there.** Supabase and Vercel time limits, the project's JWT
-  signing method, the new-style Supabase key variables inside functions, and OpenAI account
-  terms are all unverified. The GitHub workflow passed on pull request #1, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
+- **Hosted AI generation not deployed, not verified there.** A hosted demo database exists
+  and its JWT signing method was observed (ES256), but Supabase and Vercel time limits, the
+  new-style Supabase key variables inside the function, and OpenAI account terms are all
+  unverified. The GitHub workflow passed on pull request #1, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
+- **Hosted app and sign-in not verified.** Only the hosted *database* is confirmed available
+  (migrations, synthetic data, read-only checks). The application has not been deployed or
+  run against it, no sign-in through the hosted Auth has been tested end to end, and the Auth
+  site and redirect URLs still point at `localhost`.
 - **Free-text feedback can hold personal data**, and it is sent to OpenAI as written
   (names and emails are excluded only from the fields the system controls). There is no
   redaction. Any consent or notice requirement is outside what the software does.

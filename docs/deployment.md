@@ -1,14 +1,44 @@
-# Deployment prerequisites
+# Deployment status and prerequisites
 
-**Nothing has been deployed.** There is no hosted Supabase project, no Vercel
-project, no deployed Edge Function and no OpenAI account configured, and the
-repository is not linked to any of them (`supabase status` says "Not linked"). This
-page lists what has to be true before that happens, and exactly where each real value
-will go. It is a checklist, not a record of anything done.
+This page separates three different things that are easy to confuse:
+
+1. **Hosted database readiness**: the hosted Supabase project, its schema and its
+   synthetic demo data.
+2. **Edge Function deployment readiness**: whether `generate-insight` is deployed and can
+   call OpenAI.
+3. **Production readiness**: whether the application may be used with real people's data.
+
+Only the first has been done, and only with synthetic data.
+
+## Current status
+
+State verified read-only against the hosted project (no hosted change was made to check
+it). It can change; re-check before relying on it.
+
+| Item | Status |
+|---|---|
+| Hosted Supabase project | **Exists:** `crystal-people-demo`, ref `mwttntymcrrfbktgjglb`, region South Asia (Mumbai). The owner's local working copy was linked to it; that link is a git-ignored local file, not part of the repository. |
+| Migrations | **All 13 applied.** The local and remote migration lists match. |
+| Synthetic seed data | **Present:** 1 `review_settings` row, 21 employees and 164 reviews. |
+| Demo Auth accounts | **Three exist** and are linked to employee rows. All use `@example.com` addresses. |
+| AI data | **None:** 0 `ai_insights` rows and 0 `ai_insight_generations` rows. |
+| Auth | Public sign-ups are off. The project uses an asymmetric (ES256) JWT signing key. Legacy `anon` and `service_role` API keys are still enabled alongside the publishable and secret keys. |
+| Auth URLs | **Not set for a real domain:** the site URL is still `http://localhost:3000` and there are no extra redirect URLs. |
+| `generate-insight` Edge Function | **Not deployed.** A request to its URL returns `NOT_FOUND`. |
+| Edge Function secrets | **None configured.** `OPENAI_API_KEY` and `OPENAI_MODEL` are not set. |
+| OpenAI | **No account or key is configured here, and no real OpenAI request has been made.** No model is chosen. The OpenAI spend limit and data terms are not set or reviewed. |
+| Vercel | **No Vercel project or deployment.** |
+| Production readiness | **Not ready.** Nothing in this repository approves the use of real employee data, and no employee consent or organizational approval is claimed anywhere. |
+
+What this means: the hosted **database** is ready for a synthetic-data demo. The hosted
+**AI feature** is not deployed and cannot run, because the function does not exist and has no
+OpenAI secrets. The application is **not production-ready**.
 
 The commands that change a hosted project (`supabase link`, `login`, `db push`,
 `functions deploy`, `secrets set`, `config push`) are **never run by this repository's
-tooling, tests or CI**. They are manual steps for the project owner, in Task 12.
+tooling, tests or CI**. They are manual steps for the project owner, each needing explicit
+approval. The sections below describe what was done, what is still open, and where each
+real value goes. They are a checklist, not a record of AI generation having been tested.
 
 ## Where each real value lives
 
@@ -24,7 +54,7 @@ tooling, tests or CI**. They are manual steps for the project owner, in Task 12.
 | GitHub Actions secrets | **None.** The workflow uses no secrets | n/a | n/a |
 
 Hosted OpenAI use also needs a decision about the account and its data terms first
-(see [AI data disclosure](ai-data-disclosure.md#before-real-use)).
+(see [AI data disclosure](ai-data-disclosure.md#before-real-use)). Neither has happened.
 
 `npm run check:secrets` and `npm run check:build-output` fail the build if a key, a
 secret name, an environment file or a hidden-column name ends up in the repository or in
@@ -32,7 +62,9 @@ what the browser receives.
 
 ## Hosted Supabase
 
-Create the project in the dashboard (choose a region near Vercel's), then, manually and
+The project exists and steps 1 and 4 are done for synthetic data (see
+[Current status](#current-status)). Steps 2, 3, 5, 6, 7 and 8 are open or only partly
+checked, as marked. The steps below are the order for a new project, performed manually and
 with explicit approval:
 
 1. **Link and apply the schema.** `supabase link`, then `supabase db push` applies
@@ -79,7 +111,11 @@ with explicit approval:
 
 ## Hosted demo data
 
-**Not run yet: the hosted seed has not been executed against any hosted project.** Passing local and CI tests do not change that; they use only a local scratch database. `supabase/hosted/seed-demo.sql` initializes the disposable synthetic
+**Current state:** the hosted project holds the synthetic dataset this script writes (1
+`review_settings` row, 21 employees, 164 reviews, 3 employees linked to Auth users), and no
+insights or generation runs. This was checked by read-only counts. It does not record who ran
+the seed or how. Local and CI tests never touch a hosted project; they use only a local
+scratch database. `supabase/hosted/seed-demo.sql` initializes the disposable synthetic
 demo project (`crystal-people-demo`, ref `mwttntymcrrfbktgjglb`) after the migrations are
 applied. It is separate from the local seed: `supabase/seed.sql` still creates Auth users
 with a public password, is still local-only, and is not changed by this. `supabase db
@@ -183,12 +219,24 @@ user creation, and the pooler's own behaviour.
 - Expect `npm run check:build-output` to be part of the build gate if you add one.
 - Playwright and the local suites do not run on Vercel.
 
-## What can only be verified after hosting
+## Checked on the hosted project, and what is still open
+Checked read-only: the project uses an ES256 signing key (published at its JWKS endpoint);
+publishable and secret keys exist, and the legacy `anon` / `service_role` keys are still
+enabled (disable them once nothing needs them); sign-ups are off; the region is Mumbai; the
+function is not deployed and no secrets are set; Row Level Security is enabled on every
+`public` table. Still open: that `getClaims()` verifies locally in the running app, the
+Auth site and redirect URLs (still `localhost`), and the items below.
 
-- The project's JWT signing method, and that `getClaims()` verifies locally.
-- That publishable and secret keys exist and whether the legacy `anon` / `service_role`
-  keys are still enabled.
-- That public sign-ups are really off and which region the project is in.
+## `public.rls_auto_enable()`
+The Supabase security advisor warns that `public.rls_auto_enable()` is a `SECURITY DEFINER`
+function executable by `anon` and `authenticated`. It is **not** created by this repository's
+migrations. It is the function behind the project's `ensure_rls` event trigger, which turns
+on Row Level Security for any new table created in `public`. It takes no arguments and does
+nothing useful outside that event trigger: a direct call through the API is refused with an
+error and changes nothing. Revoking execution is optional hygiene, not a security fix. It is
+a hosted change and has not been made.
+
+## Still to verify after deploying
 - That the Edge Function and Vercel time limits are enough for a real generation.
 - That OpenAI accepts the chosen model with these request settings, how long a real answer
   takes, what it costs, and that the answer passes the validator (the quote and evidence

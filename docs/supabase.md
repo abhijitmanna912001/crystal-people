@@ -1,8 +1,10 @@
 # Supabase
 
 The app uses a **local** Supabase stack: Postgres with Row Level Security,
-Supabase Auth, an Edge Function (`generate-insight`) and a synthetic seed. There is no
-hosted project yet. Nothing here pushes, links or deploys to a hosted project. For what
+Supabase Auth, an Edge Function (`generate-insight`) and a synthetic seed. A hosted demo
+project (`crystal-people-demo`) now exists with the migrations applied and synthetic data
+loaded, but the Edge Function is not deployed there. Nothing in this repository's tooling,
+tests or CI pushes, links or deploys to it. For what
 the schema, policies and function do, see [architecture.md](architecture.md) and
 [ai-insights.md](ai-insights.md); for what hosting needs, [deployment.md](deployment.md).
 
@@ -11,13 +13,15 @@ the schema, policies and function do, see [architecture.md](architecture.md) and
 | | Local stack | Hosted project |
 |---|---|---|
 | Where it runs | Docker containers on your machine, started by the CLI | Supabase's platform |
-| Created with | `npx supabase start` | The Supabase dashboard (not created yet) |
+| Created with | `npx supabase start` | The Supabase dashboard (`crystal-people-demo` exists) |
 | Keys | Printed by `supabase start`, unrelated to any hosted key | Dashboard, Settings, API Keys |
-| Data | Disposable. `supabase db reset` rebuilds it from migrations and `seed.sql` | Real. Never reset or seed carelessly |
+| Data | Disposable. `supabase db reset` rebuilds it from migrations and `seed.sql` | `crystal-people-demo` holds synthetic data only. Treat any hosted project as real: never reset or seed carelessly |
 | Changed by | Anything you run locally | Only an explicit `link` and `push` or `deploy`, which this repository never runs |
 
-A local key never grants access to hosted data, and nothing in this repository
-is linked to a hosted project (`supabase status` reports "Not linked").
+A local key never grants access to hosted data. The working copy of this repository
+may be linked by its owner to `crystal-people-demo`. That link is a local, git-ignored
+`supabase/.temp` file on one machine. It is not committed or shared, so a fresh clone and CI
+are not linked. The tooling, tests and CI never link or push.
 
 ## Required tooling
 
@@ -111,7 +115,8 @@ The other 18 employees have no login on purpose. Their roles come from
 **Never run this seed against a hosted project.** `supabase db push` does not
 run `seed.sql`, and the seed refuses to run if `auth.users` already holds any
 account that is not an `@example.com` address. Hosted demo accounts are a
-separate, manual task that needs explicit approval.
+separate, manual task that needs explicit approval. The hosted demo project now holds
+three accounts and synthetic data; see [deployment.md](deployment.md#hosted-demo-data).
 
 ## Environment variables
 
@@ -172,8 +177,8 @@ Findings from the official Supabase docs, and how this app applies them.
   `verify_jwt = false`. The function still checks the caller's identity and
   manager role itself (it asks the Auth server and reads `employees` as the caller). `getClaims()` is meant for tokens issued by
   Supabase Auth only.
-- **Local development needs no signing-key setup.** The signing-key state of a
-  hosted project can only be checked once one exists (see below).
+- **Local development needs no signing-key setup.** The hosted demo project uses an
+  asymmetric (ES256) signing key (see below).
 
 Local `config.toml` settings that differ from the CLI defaults: public sign-up
 is off (`auth.enable_signup = false`), `auth.minimum_password_length = 8`, and
@@ -182,16 +187,14 @@ new tables are not exposed to the API automatically
 `auth.site_url` and the redirect URLs point at port 3000 and need no email
 flows for password sign-in.
 
-## What can only be verified after a hosted project exists
+## Hosted project: checked and still open
+Checked read-only on `crystal-people-demo`: it signs with an asymmetric ES256 key;
+publishable and secret keys exist and the legacy `anon` and `service_role` keys are still
+enabled; public sign-ups are off; the region is Mumbai; no function secrets are set
+(`supabase secrets list` is empty).
 
-- Whether the project signs with an asymmetric key or the legacy secret
-  (Dashboard, JWT Signing Keys).
-- That `getClaims()` verifies locally on that project.
-- That publishable and secret keys exist, and whether legacy `anon` and
-  `service_role` are still enabled.
-- That public sign-ups are disabled, and the project region (it affects latency
-  from Vercel).
-- Function secrets (`supabase secrets list`), once there is something to set.
+Still open: that `getClaims()` verifies locally against that project, and the Auth site
+and redirect URLs (still `localhost`).
 
 No signing key is changed automatically, and none will be without an explicit
 decision, because rotation affects every signed-in user.

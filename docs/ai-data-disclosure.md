@@ -7,9 +7,15 @@ to it.
 
 Status of this project: the data flow below is built and tested **only against a
 local mock of OpenAI, with synthetic data**. No real OpenAI request has ever been
-made from this repository, no OpenAI account or key is configured, and nothing is
-deployed. Everything here describes what the code does, not something observed
-in production.
+made from this repository, no OpenAI account or key is configured, and the Edge Function is
+not deployed. A hosted Supabase demo project exists with synthetic data only, and it holds no
+insights or generation runs. There is no Vercel deployment. Everything here describes what
+the code does, not something observed in production.
+
+**No employee notice, employee consent, or organizational approval for sending real
+employee data to OpenAI has been obtained, and none is claimed by this project or this
+page.** The application must not be used with real employee data until the organization
+has made those decisions.
 
 ## When data leaves the system
 
@@ -111,6 +117,8 @@ keys (see [AI insights](ai-insights.md#error-handling-logging-and-privacy)). Wha
 OpenAI or Supabase log on their side is governed by their own policies.
 
 ## Before real use
+
+None of the steps below has been done. They are open, not complete.
 
 1. Decide whether sending review feedback to OpenAI is acceptable for your
    organization, and tell managers and employees what is sent (this page is the

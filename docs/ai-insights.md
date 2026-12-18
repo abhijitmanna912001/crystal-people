@@ -7,9 +7,14 @@ documentation that was checked see
 [supabase/functions/_shared/README.md](../supabase/functions/_shared/README.md).
 
 **Status.** Built and tested locally against a **mocked OpenAI** with synthetic data.
-Nothing is deployed, no OpenAI account or key is configured, and no real generation
-has ever run. Which model to use is not decided (see
-[Known limitations](submission.md#known-limitations-and-future-improvements)).
+A hosted Supabase project (`crystal-people-demo`) exists with the migrations applied and
+synthetic demo data loaded, but it holds no insights and no generation runs. The
+`generate-insight` Edge Function is **not deployed**, no OpenAI secrets are set, no OpenAI
+account or key is configured, and no real generation has ever run. There is no Vercel
+deployment. Which model to use is not decided (see
+[Known limitations](submission.md#known-limitations-and-future-improvements)). The hosted
+database being ready is not the same as the AI feature being deployed or the application
+being ready for real data; see [Deployment status](deployment.md#current-status).
 
 ## In one paragraph
 

@@ -4,8 +4,9 @@ Lightweight employee performance management for a team of about 20.
 Managers submit monthly reviews. Employees see their own history, trends and
 manager-approved AI insights.
 
-**Status:** built and tested **locally**. Nothing is deployed: there is no hosted
-Supabase project, no Vercel project and no OpenAI account configured, and no real
+**Status:** built and tested **locally**. A hosted Supabase demo project
+(`crystal-people-demo`) holds the migrations and synthetic data only. The Edge Function is
+not deployed, there is no Vercel project and no OpenAI account configured, and no real
 OpenAI request has ever been made. AI generation has only run against a **mock** of
 OpenAI, with synthetic data. Working today:
 - Supabase Auth sign-in (email and password, plus one-click demo accounts),
@@ -167,8 +168,8 @@ npx supabase stop
 ```
 
 Schema lives in `supabase/migrations/`, synthetic data in `supabase/seed.sql`
-and database tests in `supabase/tests/database/`. Nothing is linked to a hosted
-Supabase project, and no command in this repository pushes or deploys to one.
+and database tests in `supabase/tests/database/`. A hosted demo project exists, but the
+repository's tooling, tests and CI never link, push or deploy to it (see [docs/deployment.md](docs/deployment.md#current-status)).
 Details, conventions and the JWT findings: [docs/supabase.md](docs/supabase.md).
 
 ## Environment
@@ -184,7 +185,7 @@ value will be configured is in [docs/deployment.md](docs/deployment.md).
 - [AI Performance Insights](docs/ai-insights.md): the generation lifecycle, hashing and staleness, evidence, editing and approval, cost controls, OpenAI integration, errors and logging
 - [AI data disclosure](docs/ai-data-disclosure.md): what is sent to OpenAI, what is excluded, and what `store: false` does and does not mean
 - [Testing](docs/testing.md): every suite, what it needs, what CI runs and what it does not
-- [Deployment prerequisites](docs/deployment.md): hosted Supabase and Vercel, and where each real credential will live (nothing is deployed)
+- [Deployment prerequisites](docs/deployment.md): hosted Supabase and Vercel, and where each real credential will live (the hosted database exists with synthetic data; the Edge Function and Vercel are not deployed)
 - [Submission notes](docs/submission.md): one-page architecture, AI provider choice, workflow, known limitations, setup
 - [Folder and rendering conventions](docs/folder-conventions.md)
 - [Supabase setup, conventions, testing and environment variables](docs/supabase.md)

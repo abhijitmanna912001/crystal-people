@@ -5,8 +5,9 @@ managers write monthly reviews, employees see their own history and trends, and
 managers can approve AI-written insights for employees to read.
 
 **Status.** Everything below runs locally (Docker, a local Supabase stack, synthetic
-data). Nothing is deployed, no hosted Supabase project, Vercel project or OpenAI
-account exists, and no real OpenAI request has been made.
+data). A hosted Supabase demo project exists with synthetic data, but the Edge Function is
+not deployed, no Vercel project or OpenAI account is configured, and no real OpenAI request
+has been made.
 
 ## At a glance
 
