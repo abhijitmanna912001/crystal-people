@@ -5,9 +5,12 @@ managers write monthly reviews, employees see their own history and trends, and
 managers can approve AI-written insights for employees to read.
 
 **Status.** Everything below runs locally (Docker, a local Supabase stack, synthetic
-data). A hosted Supabase demo project exists with synthetic data, but the Edge Function is
-not deployed, no Vercel project or OpenAI account is configured, and no real OpenAI request
-has been made.
+data). A hosted Supabase demo project exists with synthetic data. Its `generate-insight`
+Edge Function is deployed and ACTIVE (version 1) with `verify_jwt` enabled, and the secret
+names `OPENAI_API_KEY` and `OPENAI_MODEL` are configured. An authenticated hosted
+invocation, a successful hosted OpenAI request and end-to-end hosted generation are
+unverified. There is no Vercel project, and no real OpenAI request has been made from this
+repository.
 
 ## At a glance
 

@@ -41,8 +41,8 @@ finished with **success** on 2026-12-18. It ran Vitest (2392 tests), the script 
 Playwright (218 tests). PR #1 was then squash-merged into `main` at `a968e89`; that
 merge's own push run was still in progress when this was written, so it is not
 recorded here. CI runs on GitHub's runners against a **local** Supabase stack and
-mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel, none of
-which has been tested or deployed. `npm run test:functions` and `npm run test:e2e:ai`
+mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel. The hosted
+Edge Function is deployed but untested, and Vercel is not deployed. `npm run test:functions` and `npm run test:e2e:ai`
 are not part of CI and have been run only locally.
 
 **Latest local runs (not CI).** These were run on a developer machine (Node 26.7; CI uses

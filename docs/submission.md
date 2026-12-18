@@ -2,8 +2,10 @@
 
 A short, accurate summary for reviewers. **What is and is not true today:** everything
 runs locally with synthetic data and a **mocked OpenAI**. A hosted Supabase demo project
-(`crystal-people-demo`) holds the migrations and synthetic data, but the Edge Function is
-not deployed, there is no Vercel deployment, and no real OpenAI request has been made. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
+(`crystal-people-demo`) holds the migrations and synthetic data, and the Edge Function is
+deployed there (ACTIVE, `verify_jwt` enabled, secret names configured). No authenticated hosted
+invocation, successful hosted OpenAI request or end-to-end hosted generation has been
+verified, and there is no Vercel deployment. The demo is not ready for real employee data. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
 for going further: [deployment.md](deployment.md).
 
 ## Technical architecture (one page)
@@ -93,8 +95,12 @@ Limitations (honest, not exhaustive):
 - **No real model run.** Prompts, limits and validation were exercised only against a mock.
   A real model may fail the strict evidence rules more often than the mock, may need prompt
   adjustments, and has unknown cost and latency. This is the biggest open risk.
-- **Hosted AI generation not deployed, not verified there.** A hosted demo database exists
-  and its JWT signing method was observed (ES256), but Supabase and Vercel time limits, the
+- **Hosted AI generation deployed, not verified.** The `generate-insight` function is ACTIVE
+  (version 1) with `verify_jwt` enabled and the secrets `OPENAI_API_KEY` and `OPENAI_MODEL`
+  configured (model `gpt-6-luna`). No authenticated invocation, successful OpenAI request,
+  model compatibility check or end-to-end generation has been verified there. A hosted demo
+  database exists and its JWT signing method was observed (ES256), but Supabase and Vercel
+  time limits and actual `maxDuration` behavior, the
   new-style Supabase key variables inside the function, and OpenAI account terms are all
   unverified. The GitHub workflow passed on pull request #1, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
 - **Hosted app and sign-in not verified.** Only the hosted *database* is confirmed available
@@ -126,7 +132,7 @@ Future improvements, roughly in order of value:
 
 1. Run real generations on synthetic data with two or three candidate models; tune the prompt
    and decide the model, with measured cost and failure rate.
-2. Deploy to a hosted Supabase project and Vercel, verify the unverified items above, and run
+2. Deploy to Vercel, verify the unverified hosted items above (the Edge Function is already deployed), and run
    the workflow on GitHub.
 3. Run the two local-only suites in CI (start the edge runtime, serve the function).
 4. Optional redaction or a warning when feedback appears to contain an email address or a

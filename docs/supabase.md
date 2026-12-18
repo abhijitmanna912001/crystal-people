@@ -3,8 +3,9 @@
 The app uses a **local** Supabase stack: Postgres with Row Level Security,
 Supabase Auth, an Edge Function (`generate-insight`) and a synthetic seed. A hosted demo
 project (`crystal-people-demo`) now exists with the migrations applied and synthetic data
-loaded, but the Edge Function is not deployed there. Nothing in this repository's tooling,
-tests or CI pushes, links or deploys to it. For what
+loaded. The `generate-insight` Edge Function is deployed there (ACTIVE, `verify_jwt`
+enabled), but no authenticated invocation or OpenAI generation has been verified. Nothing in
+this repository's tooling, tests or CI pushes, links or deploys to it. For what
 the schema, policies and function do, see [architecture.md](architecture.md) and
 [ai-insights.md](ai-insights.md); for what hosting needs, [deployment.md](deployment.md).
 
@@ -190,8 +191,11 @@ flows for password sign-in.
 ## Hosted project: checked and still open
 Checked read-only on `crystal-people-demo`: it signs with an asymmetric ES256 key;
 publishable and secret keys exist and the legacy `anon` and `service_role` keys are still
-enabled; public sign-ups are off; the region is Mumbai; no function secrets are set
-(`supabase secrets list` is empty).
+enabled; public sign-ups are off; the region is Mumbai; the `generate-insight` function is
+deployed (ACTIVE, version 1) with `verify_jwt` enabled; the function secret names
+`OPENAI_API_KEY` and `OPENAI_MODEL` are configured (values are never recorded here).
+Not verified: an authenticated invocation of the hosted function, a successful hosted OpenAI
+request, and end-to-end generation.
 
 Still open: that `getClaims()` verifies locally against that project, and the Auth site
 and redirect URLs (still `localhost`).

@@ -9,9 +9,12 @@ documentation that was checked see
 **Status.** Built and tested locally against a **mocked OpenAI** with synthetic data.
 A hosted Supabase project (`crystal-people-demo`) exists with the migrations applied and
 synthetic demo data loaded, but it holds no insights and no generation runs. The
-`generate-insight` Edge Function is **not deployed**, no OpenAI secrets are set, no OpenAI
-account or key is configured, and no real generation has ever run. There is no Vercel
-deployment. Which model to use is not decided (see
+`generate-insight` Edge Function is **deployed and ACTIVE** (version 1) with `verify_jwt`
+enabled, and the secret names `OPENAI_API_KEY` and `OPENAI_MODEL` are configured (model
+`gpt-6-luna`). **Unverified:** an authenticated hosted invocation, a successful hosted OpenAI
+request and the model's compatibility, and end-to-end hosted generation and response handling.
+No real generation has been tested. There is no Vercel deployment, so its `maxDuration`
+behavior is also unverified (see
 [Known limitations](submission.md#known-limitations-and-future-improvements)). The hosted
 database being ready is not the same as the AI feature being deployed or the application
 being ready for real data; see [Deployment status](deployment.md#current-status).
@@ -225,8 +228,9 @@ replacement leaves the draft and the edits untouched.
   `max_output_tokens: 6000` (it includes reasoning tokens), a hashed `safety_identifier`.
   No temperature is sent.
 - **Model:** the `OPENAI_MODEL` Edge Function secret. The code only checks the name is
-  well formed and has no allow-list, because models change. **No model has been
-  chosen or evaluated on real output.**
+  well formed and has no allow-list, because models change. The hosted function is
+  configured with `gpt-6-luna`, but **that model has not been evaluated on real output**, and
+  its compatibility with these request settings is unverified.
 - **Where requests can go:** only `https://api.openai.com`, or a plain-HTTP server on
   this machine (the test mock). A mistyped `OPENAI_BASE_URL` can therefore never send the
   key to a third party.

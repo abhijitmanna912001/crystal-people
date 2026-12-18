@@ -7,10 +7,13 @@ to it.
 
 Status of this project: the data flow below is built and tested **only against a
 local mock of OpenAI, with synthetic data**. No real OpenAI request has ever been
-made from this repository, no OpenAI account or key is configured, and the Edge Function is
-not deployed. A hosted Supabase demo project exists with synthetic data only, and it holds no
-insights or generation runs. There is no Vercel deployment. Everything here describes what
-the code does, not something observed in production.
+made from this repository. A hosted Supabase demo project exists with synthetic data only,
+and it holds no insights or generation runs. Its `generate-insight` Edge Function is deployed
+and ACTIVE (version 1) with JWT verification (`verify_jwt`) enabled, and the secret names
+`OPENAI_API_KEY` and `OPENAI_MODEL` are configured there (names only; values are never
+recorded in this repository). No authenticated hosted invocation, successful hosted OpenAI
+request or end-to-end hosted generation has been verified. There is no Vercel deployment.
+Everything here describes what the code does, not something observed in production.
 
 **No employee notice, employee consent, or organizational approval for sending real
 employee data to OpenAI has been obtained, and none is claimed by this project or this
@@ -76,7 +79,7 @@ zero retention, and it does not promise the data is never processed or kept in s
 other way. Other OpenAI policies, agreements or legal obligations (for example
 abuse monitoring, or the terms and data controls of the particular OpenAI account
 or organization that will be used) may apply independently of this setting. They
-have **not** been reviewed or verified here, because no account exists. The
+have **not** been reviewed or verified here, because the account behind the configured key has not been reviewed. The
 organization using this application is responsible for reading OpenAI's current
 terms and data-usage documentation for its own account and for deciding whether
 sending this data is acceptable (including any notice to employees or consent
