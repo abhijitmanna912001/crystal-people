@@ -42,13 +42,16 @@ Playwright (218 tests). PR #1 was then squash-merged into `main` at `a968e89`; t
 merge's own push run was still in progress when this was written, so it is not
 recorded here. CI runs on GitHub's runners against a **local** Supabase stack and
 mocks. It says nothing about a hosted Supabase project, OpenAI or Vercel. The hosted
-Edge Function was exercised once by a manual smoke test (see below), and Vercel is not deployed. `npm run test:functions` and `npm run test:e2e:ai`
+Edge Function was exercised by a manual smoke test and later manual production-app testing
+(see below), and the Vercel deployment has no automated test. `npm run test:functions` and `npm run test:e2e:ai`
 are not part of CI and have been run only locally.
 
 **Latest local runs (not CI).** These were run on a developer machine (Node 26.7, before the
 current Node 24-only engine requirement was adopted; CI uses Node 24) against the local Supabase stack, on the final code of the shared-deadline change, and
 say nothing about GitHub Actions. This change's CI results are on its pull request and are not
-recorded here; the last CI run recorded in this file is the one above.
+recorded here; the last CI run recorded in this file is the one above. Later runs of the same workflow on `main`, up to
+the push of PR #5 (`f7be464`, 2026-12-18), also finished with success on GitHub. Their test
+counts are not recorded here.
 
 | Suite | Command | Result |
 |---|---|---|
@@ -62,12 +65,17 @@ recorded here; the last CI run recorded in this file is the one above.
 
 The last two were re-run successfully after the final test changes. Lint, typecheck, build and
 the cache and secrets checks also passed. All of this used the local Supabase stack and a mocked
-OpenAI. No automated test touches a hosted Supabase project, real OpenAI or Vercel.
+OpenAI. No automated test touches a hosted Supabase project, real OpenAI or the Vercel deployment.
 
 **Manual hosted smoke test (19 December 2026).** Separate from every suite above: one live
-hosted generation succeeded and the employee-side view showed no unapproved draft. It is a
-single manual check, not automated coverage. Record and limits:
+hosted generation succeeded and, before approval, the employee-side view showed no draft. It is
+a manual check, not automated coverage. Record and limits:
 [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026).
+
+**Manual production testing (after the smoke test).** The project owner used the live Vercel
+app to run a second generation and approve both insights. This is manual, unautomated and not
+exhaustive: it does not cover every authentication, authorization, RLS, timeout or failure
+scenario. See [deployment.md](deployment.md#production-ai-workflow-testing).
 
 ## Running everything locally
 
@@ -125,7 +133,7 @@ npm run test:e2e:ai                          # needs the build from above
 
 ## Flakiness
 
-Checked by repetition at the end of Task 9: the AI browser suite 5 runs in a row, the three
+Checked by repetition when the AI browser suite was completed: the AI browser suite 5 runs in a row, the three
 concurrency integration files 5 runs, the insights unit tests 5 runs, all without a failure.
 Mutation checks: with the staleness trigger disabled, or the daily cap removed, the matching
 browser test fails. See [submission.md](submission.md#known-limitations-and-future-improvements) for what was

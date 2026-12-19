@@ -1,13 +1,17 @@
 # Submission notes
 
-A short, accurate summary for reviewers. **What is and is not true today:** everything
-runs locally with synthetic data and a **mocked OpenAI**. A hosted Supabase demo project
+A short, accurate summary for reviewers. **What is and is not true today:** the app is live
+on Vercel at https://crystal-people-alpha.vercel.app as a synthetic-data demo (see the
+[README](../README.md)). Automated tests run locally and in CI with synthetic data and a
+**mocked OpenAI**. A hosted Supabase demo project
 (`crystal-people-demo`) holds the migrations and synthetic data, and the Edge Function is
-deployed there (active, `verify_jwt` enabled, secret names configured). One live hosted
-generation succeeded on 19 December 2026 with synthetic data and left an unapproved draft
-(see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)). There is no
-Vercel deployment, and employee notice, consent, organizational approval, DPA and MAM/ZDR
-approval are not done. The demo is not ready for real employee data. CI passed on GitHub for pull request #1 (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
+deployed there (active, `verify_jwt` enabled, secret names configured). A live hosted
+generation succeeded on 19 December 2026 with synthetic data and left a draft that was
+unapproved at the time (see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)).
+A second generation was later run through the live Vercel app, and both insights were
+approved by the project owner; the hosted database now holds two approved synthetic insights
+(see [production testing](deployment.md#production-ai-workflow-testing)). Employee notice, consent, organizational approval, DPA and MAM/ZDR
+approval are not done. The demo is not ready for real employee data. CI passes on GitHub (local stack and mocks only; see [testing.md](testing.md)). Details and the checklist
 for going further: [deployment.md](deployment.md).
 
 ## Technical architecture (one page)
@@ -18,7 +22,7 @@ and trends; managers can have an AI draft a review-based insight, which an emplo
 only after a manager approves it.
 
 - **Web app:** Next.js 16 (App Router, Cache Components) with React, TypeScript and Tailwind,
-  meant for Vercel. Server Components read data as the signed-in user; Server Actions write.
+  deployed on Vercel. Server Components read data as the signed-in user; Server Actions write.
   Nothing user-specific is cached in a shared cache (a CI check enforces it).
 - **Data and access control:** Supabase Postgres. **Row Level Security is the real boundary:**
   an employee can read only their own rows; a manager can read everything and write
@@ -94,21 +98,27 @@ More: [architecture.md](architecture.md), [ai-insights.md](ai-insights.md).
 
 Limitations (honest, not exhaustive):
 
-- **Only one real model run.** Automated tests use a mock. A single hosted generation succeeded (19 December 2026).
+- **Only two real model runs.** Automated tests use a mock. Two hosted generations succeeded (the 19 December 2026 smoke test and a later run through the live Vercel app).
   A real model may fail the strict evidence rules more often than the mock, may need prompt
   adjustments, and has unknown cost and latency. This is the biggest open risk.
-- **Hosted AI generation: one smoke test only.** The `generate-insight` function is active
+- **Hosted AI generation: limited manual testing only.** The `generate-insight` function is active
   (version 1) with `verify_jwt` enabled and the secrets `OPENAI_API_KEY` and `OPENAI_MODEL`
-  configured (model `gpt-6-luna`). One manager-initiated generation succeeded there on
-  19 December 2026; repeat runs, output quality, cost and reliability are unmeasured. A hosted demo
+  configured (model `gpt-6-luna`). A manager-initiated generation succeeded there on
+  19 December 2026, and a second ran later through the live Vercel app (both insights are now
+  approved; the second run's metadata is not recorded). Repeat runs, output quality, cost and reliability are unmeasured. A hosted demo
   database exists and its JWT signing method was observed (ES256), but Supabase and Vercel
   time limits and actual `maxDuration` behavior, the
   new-style Supabase key variables inside the function, and OpenAI account terms are all
-  unverified. The GitHub workflow passed on pull request #1, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
-- **Hosted app only partly verified.** The *local* app was run against the hosted project:
-  manager and employee sign-in through hosted Auth worked on 19 December 2026. The
-  application is not deployed (no Vercel), and the Auth site and redirect URLs still point
-  at `localhost`.
+  unverified. The GitHub workflow passes, but it uses only a local stack and mocks, so it verifies nothing about hosted Supabase, Vercel or OpenAI.
+- **Hosted app only partly verified.** On 19 December 2026 the *local* app was run against
+  the hosted project and manager and employee sign-in through hosted Auth worked. The app
+  has since been deployed to Vercel. A second AI generation was run through the live Vercel
+  application, and the project owner intentionally approved both resulting insights. That
+  second generation's detailed metadata is not recorded, and `maxDuration` behavior has not
+  been independently verified under production load. This production testing was manual and
+  not exhaustive, and it is separate from the 19 December 2026 smoke-test evidence (see
+  [deployment.md](deployment.md#production-ai-workflow-testing)). At the last check the Auth
+  site and redirect URLs still pointed at `localhost`.
 - **Free-text feedback can hold personal data**, and it is sent to OpenAI as written
   (names and emails are excluded only from the fields the system controls). There is no
   redaction. Any consent or notice requirement is outside what the software does.
@@ -126,16 +136,22 @@ Limitations (honest, not exhaustive):
   only closed by the next request, though the page already shows it as stopped.
 - **Any manager can generate for and approve any employee.** There is no assignment of
   employees to managers and no second approver.
-- **Out of scope and recorded:** `service_role` still holds default `TRUNCATE`/`TRIGGER`/
-  `REFERENCES` privileges on `employees` and `performance_reviews`; managers can read
-  `generated_content` through the API (no screen uses it); times are shown in UTC; English only.
+- **Out of scope and recorded:** managers can read `generated_content` through the API (no
+  screen uses it); times are shown in UTC; English only. (`service_role`'s unused
+  `TRUNCATE`, `TRIGGER`, `REFERENCES` and `MAINTAIN` privileges on the core tables were
+  revoked by migration `20261221090000`. A read-only catalog check confirmed `service_role` has
+  no privileges on `employees`, `performance_reviews` or `review_settings`; default privileges
+  still apply to future tables, and the ACL of `public.rls_auto_enable()` was not fully
+  assessed. See [deployment.md](deployment.md#service-role-privilege-verification).)
 
 Future improvements, roughly in order of value:
 
 1. Run real generations on synthetic data with two or three candidate models; tune the prompt
    and decide the model, with measured cost and failure rate.
-2. Deploy to Vercel, verify the unverified hosted items above (the Edge Function is already deployed), and run
-   the workflow on GitHub.
+2. Verify the unverified hosted items above (the Edge Function and the Vercel app are
+   already deployed; one generation has already run through the Vercel app, so the open items
+   are `maxDuration` behavior, timeouts, failure paths and repeated-run quality, cost and
+   reliability).
 3. Run the two local-only suites in CI (start the edge runtime, serve the function).
 4. Optional redaction or a warning when feedback appears to contain an email address or a
    name; a clear in-app notice that feedback goes to OpenAI.

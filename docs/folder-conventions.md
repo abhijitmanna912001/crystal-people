@@ -156,7 +156,7 @@ means "none of the patterns above were found", not "nothing is cached
 unsafely". Postgres RLS and server-side authorization remain the real
 protection.
 
-## Reviews and the database (Checkpoint 6)
+## Reviews and the database
 
 Reviews and employees live in Postgres. Nothing is kept in browser memory,
 cookies, `localStorage` or `sessionStorage`, and no page is prerendered with

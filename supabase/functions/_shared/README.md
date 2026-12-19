@@ -1,7 +1,7 @@
 # Shared insight modules
 
 Pure TypeScript for AI performance insights. It is imported by the Deno Edge
-Function (Task 4) and by Next.js (Task 6, through the `@insight-shared/*` alias
+Function and by Next.js (through the `@insight-shared/*` alias
 in `tsconfig.json`). Rules for every file here, enforced by
 `shared-modules.test.ts`:
 
@@ -87,7 +87,7 @@ email or other identifier).
 502, `upstream_unavailable` 503, `not_configured` 500). Nothing in a failure ever
 contains review text, model output, an upstream message, a header or the key.
 
-## Follow-ups recorded in Task 3, and what became of them
+## Follow-ups from the first design review, and what became of them
 1. **Approval and review-edit concurrency.** Done: two-connection integration tests
    (`tests/integration/insight-concurrency.test.ts`) and API-level races
    (`insight-api-races.test.ts`).
@@ -95,9 +95,14 @@ contains review text, model output, an upstream message, a header or the key.
    them (and `generation_id`, `source_review_hash`) from everyone; managers get the approver's
    name through `get_ai_insight_provenance`.
 3. **`service_role` hardening on `employees` and `performance_reviews`** (it holds
-   `TRUNCATE`, `TRIGGER` and `REFERENCES` from default privileges). **Still open and
-   intentionally out of scope**; listed under known limitations in `docs/submission.md`.
+   `TRUNCATE`, `TRIGGER` and `REFERENCES` from default privileges). Done: migration
+   `20261221090000_revoke_service_role_table_maintenance_privileges.sql` revokes these
+   (and `MAINTAIN`). A read-only hosted catalog check confirmed `service_role` has no privileges
+   on `employees`, `performance_reviews` or `review_settings`. Default privileges still grant
+   maintenance privileges on future tables, and the ACL of `public.rls_auto_enable()` was not
+   fully assessed. See
+   [deployment.md](../../../docs/deployment.md#service-role-privilege-verification).
 4. **Evidence parity as an automated test.** Done: `tests/integration/evidence-parity.test.ts`
    runs the 20 cases against the SQL function.
-5. **Docs.** Done in Task 10: `docs/ai-insights.md`, `docs/ai-data-disclosure.md`,
+5. **Docs.** Done: `docs/ai-insights.md`, `docs/ai-data-disclosure.md`,
    `docs/architecture.md`, `docs/testing.md`, `docs/deployment.md`, `docs/submission.md`.
