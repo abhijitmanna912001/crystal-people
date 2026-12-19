@@ -54,7 +54,7 @@ Three rules shape everything:
 
 | Part | Where | Notes |
 |---|---|---|
-| Web app | `src/` (Next.js 16, React, TypeScript, Tailwind v4) | Routes in `src/app`, one folder per domain in `src/features` (`auth`, `employees`, `reviews`, `analytics`, `insights`). Conventions: [folder-conventions.md](folder-conventions.md) |
+| Web app | `src/` (Next.js 16, React, TypeScript, Tailwind v4) | Routes in `src/app`, one folder per domain in `src/features` (`auth`, `employees`, `reviews`, `insights`). Conventions: [folder-conventions.md](folder-conventions.md) |
 | Database | `supabase/migrations`, `supabase/seed.sql` | Postgres with RLS, guard triggers and SQL functions. Synthetic seed: 1 manager, 20 employees, 164 reviews |
 | Edge Function | `supabase/functions/generate-insight` | Deno. The only code that talks to OpenAI |
 | Shared modules | `supabase/functions/_shared` | Pure TypeScript (schema, validation, evidence, prompt, OpenAI client). Imported by the Edge Function and by Next.js through the `@insight-shared/*` alias |

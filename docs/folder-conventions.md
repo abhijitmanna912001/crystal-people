@@ -12,15 +12,12 @@ src/
     ui/           shadcn/ui primitives (added when shadcn is initialised)
     layout/       App shells, navigation, user menu
     shared/       KpiCard, ScoreBadge, EmptyState, skeletons, ...
-    motion/       Thin client wrappers around Motion
-  features/       One folder per domain: auth, employees, reviews,
-                  analytics, insights
+  features/       One folder per domain: auth, employees, reviews, insights
   lib/            Cross-cutting helpers (Supabase clients, auth session, env)
   types/          Shared types (generated database types later)
 docs/             Project documentation
 ```
 
-Directories that hold only a `.gitkeep` are placeholders for later phases.
 
 `src/features/insights/` follows the same file rules, split by audience so the
 employee's page can not reach manager code:
