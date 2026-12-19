@@ -4,13 +4,17 @@ Crystal People is a small performance-management app for a team of about 20:
 managers write monthly reviews, employees see their own history and trends, and
 managers can approve AI-written insights for employees to read.
 
-**Status.** Everything below runs locally (Docker, a local Supabase stack, synthetic
-data). A hosted Supabase demo project exists with synthetic data. Its `generate-insight`
+**Status.** The app runs locally (Docker, a local Supabase stack, synthetic
+data) and is deployed as a demo. A hosted Supabase demo project exists with synthetic data. Its `generate-insight`
 Edge Function is deployed and ACTIVE (version 1) with `verify_jwt` enabled, and the secret
 names `OPENAI_API_KEY` and `OPENAI_MODEL` are configured. An authenticated hosted
-invocation, a successful hosted OpenAI request and end-to-end hosted generation are
-unverified. There is no Vercel project, and no real OpenAI request has been made from this
-repository.
+invocation and one end-to-end hosted generation succeeded in a manual smoke test on 19
+December 2026 (see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)).
+A second generation was later run through the live Vercel app, and both insights were
+approved by the project owner, so the hosted database now holds two approved synthetic insights
+(see [deployment.md](deployment.md#production-ai-workflow-testing)).
+The application is deployed on Vercel at https://crystal-people-alpha.vercel.app as a
+synthetic-data demo. Automated tests never call real OpenAI.
 
 ## At a glance
 

@@ -11,7 +11,12 @@ This page separates three different things that are easy to confuse:
 The first has been done, with synthetic data only. The second is partly done: the function
 is deployed with JWT verification on, its two secrets are configured, and one live hosted
 generation succeeded in a smoke test on 19 December 2026 (see the
-[record](#hosted-smoke-test-record-19-december-2026)). The third has not been done.
+[record](#hosted-smoke-test-record-19-december-2026)). The live Vercel application was
+later used to run a second generation and to approve both insights (see
+[Production AI workflow testing](#production-ai-workflow-testing)). The third has not been done.
+
+The web application itself is live on Vercel (see [Vercel](#vercel)). That makes the demo
+publicly reachable. It does not make the application ready for real employee data.
 
 ## Current status
 
@@ -24,22 +29,28 @@ it). It can change; re-check before relying on it.
 | Migrations | **All 13 applied.** The local and remote migration lists match. |
 | Synthetic seed data | **Present:** 1 `review_settings` row, 21 employees and 164 reviews. |
 | Demo Auth accounts | **Three exist** and are linked to employee rows. All use `@example.com` addresses. |
-| AI data | **At the earlier read-only check: none.** Since then the 19 December 2026 smoke test created one unapproved draft and its generation record (see the [record](#hosted-smoke-test-record-19-december-2026)). Counts were not re-checked for this update. |
+| AI data | **Current: two generation records and two AI insights, both `approved`** (synthetic data only). History: the first read-only check found none; the 19 December 2026 smoke test then created one generation and one draft insight (unapproved at that time); the project owner later ran a second generation and approved both insights while testing the production Vercel URL (see [Production AI workflow testing](#production-ai-workflow-testing)). |
 | Auth | Public sign-ups are off. The project uses an asymmetric (ES256) JWT signing key. Legacy `anon` and `service_role` API keys are still enabled alongside the publishable and secret keys. |
 | Auth URLs | **Not set for a real domain:** the site URL is still `http://localhost:3000` and there are no extra redirect URLs. |
-| `generate-insight` Edge Function | **Deployed and ACTIVE** (version 1) at `https://mwttntymcrrfbktgjglb.supabase.co/functions/v1/generate-insight`. **`verify_jwt` is enabled.** One authenticated invocation succeeded in the 19 December 2026 smoke test. |
-| Edge Function secrets | **Two names are configured:** `OPENAI_API_KEY` and `OPENAI_MODEL`. Values are never recorded in this repository. The configured model is `gpt-6-luna`; the provider accepted it in one successful run (19 December 2026). |
-| OpenAI | **One successful hosted request** (19 December 2026). Cost, reliability across runs and output quality are not assessed. The OpenAI spend limit and data terms are not confirmed or reviewed here. |
-| Vercel | **No Vercel project or deployment.** |
+| `generate-insight` Edge Function | **Deployed and ACTIVE** (version 1) at `https://mwttntymcrrfbktgjglb.supabase.co/functions/v1/generate-insight`. **`verify_jwt` is enabled.** At least two authenticated invocations have succeeded: the 19 December 2026 smoke test and a later generation run through the production Vercel app. |
+| Edge Function secrets | **Two names are configured:** `OPENAI_API_KEY` and `OPENAI_MODEL`. Values are never recorded in this repository. The configured model is `gpt-6-luna`; the provider accepted it in the successful hosted runs (the 19 December 2026 smoke test and a later production-app generation). |
+| OpenAI | **Two successful hosted generations** (the 19 December 2026 smoke test and a later one run through the production app). Detailed metadata is recorded only for the first. Cost, reliability across runs and output quality are not assessed. The OpenAI spend limit and data terms are not confirmed or reviewed here. |
+| Vercel | **Production deployment is live.** Project `crystal-people`, production URL `https://crystal-people-alpha.vercel.app`, production branch `main`, framework Next.js, Node.js 24.x. The Vercel settings and environment variables were not inspected or changed for this documentation update. The 19 December 2026 smoke test below predates this deployment and ran from a local app. Later AI testing used this Vercel deployment (see [Production AI workflow testing](#production-ai-workflow-testing)). |
 | Production readiness | **Not ready.** Nothing in this repository approves the use of real employee data, and no employee consent or organizational approval is claimed anywhere. |
 
 What this means: the hosted **database** is ready for a synthetic-data demo. The hosted
 **Edge Function** is deployed, active and set to verify JWTs, with its secret names
-configured. The hosted **AI feature** passed one end-to-end smoke test (below). There is no
-Vercel deployment. The application is **not production-ready** and must not be used with
-real employee data.
+configured. The hosted **AI feature** passed an end-to-end smoke test (below), run from a
+local app before the Vercel deployment, and was later exercised through the live Vercel app
+(generation and approval of synthetic insights). The web app is live on Vercel as a
+synthetic-data demo. It is **not ready for real employee data** and must not be used with it.
 
 ## Hosted smoke test record (19 December 2026)
+
+**Historical record.** This section describes the first generation and the draft's state at
+that time. The draft was later approved, so it is no longer unapproved. For the current
+hosted state, see [Current status](#current-status) and
+[Production AI workflow testing](#production-ai-workflow-testing).
 
 One manual smoke test against `crystal-people-demo`, using synthetic data only. The four
 parts below are separate kinds of evidence.
@@ -66,16 +77,19 @@ mocked OpenAI. They did not take part in this test.
 | Prompt version | `insight-prompt-v1` |
 | Schema version | `insight-v1` |
 
-A draft insight was saved and stayed unapproved (`approved_by` and `approved_at` were
-`NULL`). The manager UI showed the draft and its evidence references. The draft was not
-approved, rejected, edited or regenerated afterwards and should stay that way.
+A draft insight was saved and, at the time of the smoke test, was unapproved (`approved_by`
+and `approved_at` were `NULL`). The manager UI showed the draft and its evidence references.
+**Later change:** this insight was subsequently approved by the project owner during
+production URL testing (see [Production AI workflow testing](#production-ai-workflow-testing)).
+The metadata above is the original generation record and remains accurate.
 
 **Employee-side visibility.** The employee account signed in separately and saw "No insight
-has been shared with you yet." So the tested employee path did not expose the unapproved draft.
+has been shared with you yet." So, before approval, the tested employee path did not expose
+the draft.
 
 **Not verified by this test:**
 - All RLS policies and authorization scenarios (one employee path was checked).
-- Production Vercel deployment, `maxDuration` behavior, and Auth site and redirect URLs.
+- Vercel deployment (it did not exist yet; later production testing is described separately), `maxDuration` behavior, and Auth site and redirect URLs.
 - Output quality, cost and reliability across repeated runs (one run only).
 - Employee notice, consent, organizational approval, DPA acceptance, and MAM/ZDR approval.
 - Approval of real employee data. The project remains synthetic-demo only and is **not
@@ -85,17 +99,73 @@ has been shared with you yet." So the tested employee path did not expose the un
 |---|---|
 | Function deployed and active, `verify_jwt` enabled | Vercel deployment and actual `maxDuration` behavior |
 | Secret names `OPENAI_API_KEY` and `OPENAI_MODEL` configured | Output quality, cost and reliability over repeated runs |
-| One hosted generation succeeded (19 December 2026) | Exhaustive RLS and authorization testing |
-| Employee did not see the unapproved draft (one path) | Notice, consent, organizational approval, DPA, MAM/ZDR |
+| Smoke-test generation succeeded (19 December 2026), later production-app generation and approvals | Exhaustive RLS and authorization testing |
+| Before approval, employee did not see the draft (one path, 19 December 2026) | Notice, consent, organizational approval, DPA, MAM/ZDR |
 | Sign-ups off; RLS enabled on every `public` table | |
 
 The commands that change a hosted project (`supabase link`, `login`, `db push`,
 `functions deploy`, `secrets set`, `config push`) are **never run by this repository's
 tooling, tests or CI**. They are manual steps for the project owner, each needing explicit
 approval. The sections below describe what was done, what is still open, and where each
-real value goes. They are a checklist, not a record of AI generation having been tested.
+real value goes. They are a checklist; the AI testing that was done is recorded in the
+smoke test record above and in
+[Production AI workflow testing](#production-ai-workflow-testing).
 The function deployment and secret configuration were performed through manually approved
 Supabase CLI operations, outside this repository's tooling.
+
+## Production AI workflow testing
+
+After the 19 December 2026 smoke test, the project owner used the live Vercel application
+(`https://crystal-people-alpha.vercel.app`) against the hosted `crystal-people-demo` project to
+test the AI generation and approval workflow, with synthetic data only. The owner confirmed
+that these actions were intentional.
+
+| | Initial smoke test (19 December 2026) | Subsequent production testing |
+|---|---|---|
+| Where it ran | A local app configured for the hosted project | The live Vercel application |
+| Generations | One | A second generation |
+| Insight state afterwards | One draft, unapproved. Employee-side visibility was checked before approval | Both insights approved by the owner |
+| Metadata recorded here | Yes (table above) | No. Only the fact of the generation and the approvals is recorded |
+
+**Current hosted state:** two generation records and two AI insights, both with status
+`approved`. They are synthetic. The original draft from the smoke test is therefore no longer
+unapproved.
+
+**What this verified:** the AI generate-and-approve workflow worked end to end through the
+production Vercel application, for the actions the owner performed.
+
+**What this did not verify.** No claim is made that production testing was exhaustive. In
+particular, this record does not establish:
+- every authentication or authorization scenario, or every RLS policy;
+- Vercel `maxDuration` behavior or Edge Function timeout behavior under slow or hung requests;
+- failure paths (provider errors, invalid output, abandoned runs, concurrent runs);
+- what the employee saw after approval, or any other employee-side path beyond the pre-approval
+  check on 19 December 2026;
+- output quality, cost, or reliability over repeated runs.
+
+The limitations on real employee data are unchanged. The application is a synthetic-data demo
+and is **not ready for real employee data**.
+
+## Service-role privilege verification
+
+Two kinds of evidence are kept apart here.
+
+**Migration history.** The migration
+`20261221090000_revoke_service_role_table_maintenance_privileges.sql` exists in the repository
+and is recorded as applied in the hosted migration history.
+
+**Hosted catalog check (read-only).** A read-only audit of the hosted PostgreSQL catalog found:
+- `service_role` has no privileges on `public.employees`, `public.performance_reviews` or
+  `public.review_settings`.
+- `public.ai_insight_generations` grants `service_role` only narrowly scoped privileges.
+- The AI-related RPC functions have restricted execution privileges.
+
+**Caveats.** The migration is not a blanket restriction over every table or function.
+- Default privileges (default ACLs) still grant maintenance-related privileges to `service_role`
+  on future tables created under those defaults. A new table needs its own explicit revoke.
+- `public.rls_auto_enable()` has an ACL that was not fully assessed (see
+  [below](#publicrls_auto_enable)).
+- Only the tables and functions listed above were examined. Other objects were not audited here.
 
 ## Where each real value lives
 
@@ -147,7 +217,7 @@ with explicit approval:
 6. **Deploy the function:** `supabase functions deploy generate-insight` (the committed
    `config.toml` keeps `verify_jwt = true`), then set the two secrets above. **Done for
    `crystal-people-demo`:** the function is ACTIVE (version 1) with `verify_jwt` on, and
-   both secret names are configured. One authenticated invocation succeeded on 19 December 2026 (see the [record](#hosted-smoke-test-record-19-december-2026)).
+   both secret names are configured. Authenticated invocations have succeeded: the 19 December 2026 smoke test ([record](#hosted-smoke-test-record-19-december-2026)) and a later production-app run ([details](#production-ai-workflow-testing)).
 7. **Check the function's limits.** One 80-second deadline, started when the request
    arrives, covers every provider attempt, retry wait and the repair request. After it, only
    database calls remain, so the **estimated** latest reply is 100 seconds (80 plus two
@@ -173,9 +243,9 @@ with explicit approval:
 ## Hosted demo data
 
 **Current state:** the hosted project holds the synthetic dataset this script writes (1
-`review_settings` row, 21 employees, 164 reviews, 3 employees linked to Auth users), and no
-insights or generation runs. This was checked by read-only counts. It does not record who ran
-the seed or how. Local and CI tests never touch a hosted project; they use only a local
+`review_settings` row, 21 employees, 164 reviews, 3 employees linked to Auth users). At the time of that read-only count there were no
+insights or generation runs. Since then the hosted database has gained two generation
+records and two insights, both approved (see [Current status](#current-status)). This page does not record who ran the seed or how. Local and CI tests never touch a hosted project; they use only a local
 scratch database. `supabase/hosted/seed-demo.sql` initializes the disposable synthetic
 demo project (`crystal-people-demo`, ref `mwttntymcrrfbktgjglb`) after the migrations are
 applied. It is separate from the local seed: `supabase/seed.sql` still creates Auth users
@@ -271,6 +341,21 @@ user creation, and the pooler's own behaviour.
 
 ## Vercel
 
+Current production deployment (live):
+
+| Item | Value |
+|---|---|
+| Vercel project | `crystal-people` |
+| Production URL | `https://crystal-people-alpha.vercel.app` |
+| Production branch | `main` |
+| Framework | Next.js |
+| Node.js runtime | 24.x |
+
+No preview URLs or other deployment settings are recorded here. The deployment settings
+above come from the project owner. This documentation update did not change them.
+
+Requirements the application places on any Vercel project:
+
 - Node.js **24.15.0 or later, below 25** (`engines` in `package.json`).
 - Framework: Next.js (App Router, Cache Components, `proxy.ts`). Build command `npm run build`.
 - Environment variables: the two `NEXT_PUBLIC_` values above, set **before** the build
@@ -288,7 +373,7 @@ enabled (disable them once nothing needs them); sign-ups are off; the region is 
 secret names `OPENAI_API_KEY` and `OPENAI_MODEL` configured; Row Level Security is enabled on
 every `public` table. Still open: that `getClaims()` verifies locally in the running app, the
 Auth site and redirect URLs (still `localhost`), and the items below. (An authenticated
-invocation of the hosted function succeeded once on 19 December 2026.)
+invocation of the hosted function succeeded on 19 December 2026, and a later generation ran through the production Vercel app.)
 
 ## `public.rls_auto_enable()`
 The Supabase security advisor warns that `public.rls_auto_enable()` is a `SECURITY DEFINER`
@@ -297,18 +382,19 @@ migrations. It is the function behind the project's `ensure_rls` event trigger, 
 on Row Level Security for any new table created in `public`. It takes no arguments and does
 nothing useful outside that event trigger: a direct call through the API is refused with an
 error and changes nothing. Revoking execution is optional hygiene, not a security fix. It is
-a hosted change and has not been made.
+a hosted change and has not been made. Its ACL was not fully assessed in the service-role
+review (see [Service-role privilege verification](#service-role-privilege-verification)).
 
 ## Still to verify after deployment
 - That the Edge Function and Vercel time limits are enough for a real generation.
 - Over repeated runs: that `gpt-6-luna` keeps passing the validator, what it costs, and how long
-  answers take (one run succeeded in 8,915 ms; the quote and evidence rules are strict and a
+  answers take (the 19 December 2026 run succeeded in 8,915 ms; timing of the later run is not recorded here; the quote and evidence rules are strict and a
   real model may need prompt changes).
-- That Vercel deploys the app and honours `maxDuration = 120` (there is no Vercel deployment).
+- That Vercel honours `maxDuration = 120` on the employee page's Server Action (a generation has run through the production Vercel app, but `maxDuration` behavior was not specifically tested, for example under slow responses).
 - OpenAI's retention and data-control terms for the account actually used.
 - That the Supabase runtime injects the key variables the function reads (`SUPABASE_URL`, and the publishable and secret keys in either their new dictionary form or the legacy names; the function accepts both) and that the function's JWT check behaves as expected for a real signed-in manager. (`verify_jwt` is reported as enabled for the deployed function; that is a configuration state, not a tested invocation.)
 - OpenAI's spend limit for the account (set one before the first real request; this project only counts runs and tokens, it does not see a bill).
-- That the GitHub workflow passes on GitHub (it has only been run command by command locally).
+- That the Supabase Auth site URL and redirect URLs match the production domain (last recorded as `localhost`; password sign-in does not depend on them, but re-check).
 
 None of these is claimed anywhere in this repository as done.
 

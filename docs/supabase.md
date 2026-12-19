@@ -194,10 +194,12 @@ publishable and secret keys exist and the legacy `anon` and `service_role` keys 
 enabled; public sign-ups are off; the region is Mumbai; the `generate-insight` function is
 deployed (ACTIVE, version 1) with `verify_jwt` enabled; the function secret names
 `OPENAI_API_KEY` and `OPENAI_MODEL` are configured (values are never recorded here).
-Verified once on 19 December 2026: a manager signed in through the local app against this
-project, one hosted generation succeeded, and the employee account saw no insight afterwards
-(see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)). That is a
-single smoke test, not an exhaustive RLS or authorization review.
+Verified on 19 December 2026: a manager signed in through the local app against this
+project, one hosted generation succeeded, and the employee account saw no insight before it was
+approved (see [deployment.md](deployment.md#hosted-smoke-test-record-19-december-2026)). The
+owner later ran a second generation and approved both insights through the live Vercel app
+(see [deployment.md](deployment.md#production-ai-workflow-testing)). These are manual checks,
+not an exhaustive RLS or authorization review.
 
 Still open: that `getClaims()` verifies locally against that project, and the Auth site
 and redirect URLs (still `localhost`).

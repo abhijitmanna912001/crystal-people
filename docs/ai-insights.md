@@ -10,12 +10,16 @@ documentation that was checked see
 A hosted Supabase project (`crystal-people-demo`) exists with the migrations applied and
 synthetic demo data loaded. The `generate-insight` Edge Function is **deployed and active**
 with `verify_jwt` enabled, and the secret names `OPENAI_API_KEY` and `OPENAI_MODEL` are
-configured (model `gpt-6-luna`). **One live hosted generation succeeded on 19 December 2026**
-(1 provider request, 1,868 input and 1,264 output tokens, 8,915 ms) and produced an
-unapproved draft that the employee could not see. Details and limits:
-[smoke-test record](deployment.md#hosted-smoke-test-record-19-december-2026). That is one
-run, not an evaluation of output quality, cost or reliability. There is no Vercel deployment, so its `maxDuration`
-behavior is also unverified (see
+configured (model `gpt-6-luna`). **A live hosted generation succeeded on 19 December 2026**
+(1 provider request, 1,868 input and 1,264 output tokens, 8,915 ms). That smoke test
+produced a draft that was unapproved at the time and that the employee could not see.
+Details and limits:
+[smoke-test record](deployment.md#hosted-smoke-test-record-19-december-2026). Later, a second
+generation was run through the live Vercel app and both insights were approved by the project
+owner, so the hosted database now holds two approved synthetic insights
+([production testing](deployment.md#production-ai-workflow-testing)). This is not an
+evaluation of output quality, cost or reliability, and the page's `maxDuration` behavior on
+Vercel was not specifically tested (see
 [Known limitations](submission.md#known-limitations-and-future-improvements)). The hosted
 database being ready is not the same as the AI feature being deployed or the application
 being ready for real data; see [Deployment status](deployment.md#current-status).
@@ -230,8 +234,9 @@ replacement leaves the draft and the edits untouched.
   No temperature is sent.
 - **Model:** the `OPENAI_MODEL` Edge Function secret. The code only checks the name is
   well formed and has no allow-list, because models change. The hosted function is
-  configured with `gpt-6-luna`. It accepted these request settings in one successful hosted
-  run (19 December 2026), but **it has not been evaluated beyond that single run**.
+  configured with `gpt-6-luna`. It accepted these request settings in the hosted
+  runs (19 December 2026 and a later production-app run), but **it has not been evaluated
+  beyond those two runs**.
 - **Where requests can go:** only `https://api.openai.com`, or a plain-HTTP server on
   this machine (the test mock). A mistyped `OPENAI_BASE_URL` can therefore never send the
   key to a third party.

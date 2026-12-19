@@ -5,15 +5,20 @@ review feedback (and the three scores) is sent to OpenAI.** Read this page befor
 using the feature with real people's data, and before telling anyone what happens
 to it.
 
-Status of this project: the data flow below is built and tested **only against a
-local mock of OpenAI, with synthetic data**. No real OpenAI request has ever been
-made from this repository. A hosted Supabase demo project exists with synthetic data only,
-and it holds no insights or generation runs. Its `generate-insight` Edge Function is deployed
-and ACTIVE (version 1) with JWT verification (`verify_jwt`) enabled, and the secret names
-`OPENAI_API_KEY` and `OPENAI_MODEL` are configured there (names only; values are never
-recorded in this repository). No authenticated hosted invocation, successful hosted OpenAI
-request or end-to-end hosted generation has been verified. There is no Vercel deployment.
-Everything here describes what the code does, not something observed in production.
+Status of this project: the data flow below is built and tested against a
+local mock of OpenAI, with synthetic data. A hosted Supabase demo project exists with
+synthetic data only. Its `generate-insight` Edge Function is deployed and ACTIVE (version 1)
+with JWT verification (`verify_jwt`) enabled, and the secret names `OPENAI_API_KEY` and
+`OPENAI_MODEL` are configured there (names only; values are never recorded in this
+repository). **Two live hosted generations have reached OpenAI**, using synthetic reviews only. The first
+was the 19 December 2026 smoke test (see the
+[smoke-test record](deployment.md#hosted-smoke-test-record-19-december-2026)); it left one
+draft that was unapproved at the time. The second was run later through the live Vercel app,
+and both insights were then approved by the project owner (see
+[production AI workflow testing](deployment.md#production-ai-workflow-testing)). The hosted
+database now holds two approved synthetic insights. The app is deployed on Vercel as a
+synthetic-data demo. Beyond these runs, this page describes what the code does, not behavior
+observed in production.
 
 **No employee notice, employee consent, or organizational approval for sending real
 employee data to OpenAI has been obtained, and none is claimed by this project or this

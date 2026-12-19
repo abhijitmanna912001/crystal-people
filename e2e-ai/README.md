@@ -1,5 +1,7 @@
 # End-to-end tests for AI Performance Insights
 
+Part of the project's [test suites](../docs/testing.md). Feature background: [AI Performance Insights](../docs/ai-insights.md).
+
 Local, Docker-dependent. **Not** part of `npm run test:e2e` and not run in CI.
 
 | Suite | Command | Needs | Where |

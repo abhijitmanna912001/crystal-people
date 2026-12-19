@@ -199,9 +199,11 @@ data until the privacy wording in the docs has been reviewed.
 | `docker logs` shows nothing | The container writes to stderr as well as stdout |
 
 ## Hosted deployment
-Not done, and not done by this project's tooling. Deploying means a manual
-`supabase functions deploy generate-insight` and setting `OPENAI_API_KEY` and
-`OPENAI_MODEL` as Edge Function secrets, by the project owner, after reading
+Done for the demo project `crystal-people-demo` (function ACTIVE, `verify_jwt` enabled,
+both secret names configured; see
+[docs/deployment.md](../../docs/deployment.md#current-status)), but never by this project's
+tooling. Deploying means a manual `supabase functions deploy generate-insight` and setting
+`OPENAI_API_KEY` and `OPENAI_MODEL` as Edge Function secrets, by the project owner, after reading
 [docs/deployment.md](../../docs/deployment.md) (which lists the exact place for each
 value and what can only be verified once a hosted project exists) and
 [docs/ai-data-disclosure.md](../../docs/ai-data-disclosure.md).

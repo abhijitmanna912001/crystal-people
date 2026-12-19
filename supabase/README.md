@@ -4,4 +4,6 @@ This directory holds the local configuration for your Supabase project, along wi
 
 Run `supabase --help` to see what the CLI can do, or read the [local development guide](https://supabase.com/docs/guides/local-development).
 
+For this project's migrations, seed data, local setup and hosted-project notes, see [docs/supabase.md](../docs/supabase.md). The `generate-insight` Edge Function is documented in [functions/README.md](functions/README.md).
+
 [Supabase](https://supabase.com) is an open source Postgres development platform.
